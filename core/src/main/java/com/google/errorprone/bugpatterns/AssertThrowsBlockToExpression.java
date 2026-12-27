@@ -19,7 +19,6 @@ package com.google.errorprone.bugpatterns;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.errorprone.BugPattern.SeverityLevel.WARNING;
 import static com.google.errorprone.matchers.Description.NO_MATCH;
-import static com.google.errorprone.matchers.method.MethodMatchers.staticMethod;
 import static com.google.errorprone.util.ASTHelpers.getStartPosition;
 import static java.util.stream.Collectors.joining;
 
@@ -29,18 +28,20 @@ import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker.MethodInvocationTreeMatcher;
 import com.google.errorprone.fixes.SuggestedFix;
 import com.google.errorprone.matchers.Description;
-import com.google.errorprone.matchers.Matcher;
 import com.google.errorprone.util.ErrorProneComment;
+import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BlockTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionStatementTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.VariableTree;
 import java.util.List;
 
-/** A {@link BugChecker}; see the associated {@link BugPattern} annotation for details. */
+/// A [BugChecker]; see the associated [BugPattern] annotation for details.
 @BugPattern(
     summary =
         "assertThrows calls with lambdas containing a single statement can be expressed more"
@@ -49,16 +50,12 @@ import java.util.List;
 public class AssertThrowsBlockToExpression extends BugChecker
     implements MethodInvocationTreeMatcher {
 
-  private static final Matcher<ExpressionTree> MATCHER =
-      staticMethod().onClass("org.junit.Assert").named("assertThrows");
-
   @Override
   public Description matchMethodInvocation(MethodInvocationTree tree, VisitorState state) {
-    if (!MATCHER.matches(tree, state)) {
-      return NO_MATCH;
-    }
-    if (!(tree.getArguments().getLast() instanceof LambdaExpressionTree lambdaExpressionTree
-        && lambdaExpressionTree.getBody() instanceof BlockTree blockTree)) {
+    LambdaExpressionTree lambdaExpressionTree =
+        AssertThrowsUtils.findAssertThrowsLambda(tree, state);
+    if (lambdaExpressionTree == null
+        || !(lambdaExpressionTree.getBody() instanceof BlockTree blockTree)) {
       return NO_MATCH;
     }
     List<? extends StatementTree> statements = blockTree.getStatements();
@@ -71,7 +68,7 @@ public class AssertThrowsBlockToExpression extends BugChecker
           case VariableTree variable -> variable.getInitializer();
           default -> null;
         };
-    if (expression == null) {
+    if (expression == null || !isStatementExpression(expression)) {
       return NO_MATCH;
     }
 
@@ -80,6 +77,20 @@ public class AssertThrowsBlockToExpression extends BugChecker
     replaceAndKeepComments(
         fix, state.getEndPosition(expression), state.getEndPosition(blockTree), state);
     return describeMatch(blockTree, fix.build());
+  }
+
+  // JLS §14.8 StatementExpression
+  private static boolean isStatementExpression(ExpressionTree expression) {
+    if (expression instanceof AssignmentTree
+        || expression instanceof CompoundAssignmentTree
+        || expression instanceof MethodInvocationTree
+        || expression instanceof NewClassTree) {
+      return true;
+    }
+    return switch (expression.getKind()) {
+      case PREFIX_INCREMENT, PREFIX_DECREMENT, POSTFIX_INCREMENT, POSTFIX_DECREMENT -> true;
+      default -> false;
+    };
   }
 
   private static void replaceAndKeepComments(
