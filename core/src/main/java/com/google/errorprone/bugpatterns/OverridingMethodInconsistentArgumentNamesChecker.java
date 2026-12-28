@@ -16,24 +16,23 @@
 
 package com.google.errorprone.bugpatterns;
 
-import static com.google.common.collect.ImmutableBiMap.toImmutableBiMap;
+import static com.google.common.collect.ImmutableSet.toImmutableSet;
 import static com.google.errorprone.BugPattern.SeverityLevel.WARNING;
-import static com.google.errorprone.util.ASTHelpers.findSuperMethods;
 import static com.google.errorprone.util.ASTHelpers.getSymbol;
+import static com.google.errorprone.util.ASTHelpers.streamSuperMethods;
 import static java.util.stream.Collectors.joining;
-import static java.util.stream.IntStream.range;
 
-import com.google.common.collect.ImmutableBiMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.errorprone.BugPattern;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker.MethodTreeMatcher;
 import com.google.errorprone.matchers.Description;
 import com.sun.source.tree.MethodTree;
 import com.sun.tools.javac.code.Symbol.MethodSymbol;
+import com.sun.tools.javac.util.Name;
 import java.util.Optional;
-import javax.lang.model.element.Name;
 
-/** A {@link BugChecker}; see the associated {@link BugPattern} annotation for details. */
+/// A [BugChecker]; see the associated [BugPattern] annotation for details.
 @BugPattern(
     summary = "Arguments of overriding method are inconsistent with overridden method.",
     severity = WARNING)
@@ -43,22 +42,25 @@ public class OverridingMethodInconsistentArgumentNamesChecker extends BugChecker
   @Override
   public Description matchMethod(MethodTree methodTree, VisitorState state) {
     MethodSymbol methodSymbol = getSymbol(methodTree);
+    if (methodSymbol.isVarArgs()) {
+      return Description.NO_MATCH;
+    }
     Optional<MethodSymbol> superMethod =
-        findSuperMethods(methodSymbol, state.getTypes()).stream().findFirst();
-    if (superMethod.isEmpty() || methodSymbol.isVarArgs() || superMethod.get().isVarArgs()) {
+        streamSuperMethods(methodSymbol, state.getTypes()).findFirst();
+    if (superMethod.isEmpty() || superMethod.get().isVarArgs()) {
       return Description.NO_MATCH;
     }
 
-    ImmutableBiMap<Name, Integer> params = getParams(methodSymbol);
-    ImmutableBiMap<Name, Integer> superParams = getParams(superMethod.get());
+    ImmutableSet<Name> params = getParamNames(methodSymbol);
+    ImmutableSet<Name> superParams = getParamNames(superMethod.get());
+    if (superParams.size() != superMethod.get().getParameters().size()) {
+      return Description.NO_MATCH;
+    }
 
-    for (Name param : params.keySet()) {
-      int position = params.get(param);
-      if (!superParams.containsKey(param) || position == superParams.get(param)) {
-        continue;
-      }
-      Name samePositionSuperParam = superParams.inverse().get(position);
-      if (params.containsKey(samePositionSuperParam)) {
+    for (int i = 0; i < params.size(); i++) {
+      Name param = params.asList().get(i);
+      Name superParam = superParams.asList().get(i);
+      if (!param.equals(superParam) && superParams.contains(param) && params.contains(superParam)) {
         return buildDescription(methodTree).setMessage(getDescription(superMethod.get())).build();
       }
     }
@@ -66,17 +68,13 @@ public class OverridingMethodInconsistentArgumentNamesChecker extends BugChecker
     return Description.NO_MATCH;
   }
 
-  private static ImmutableBiMap<Name, Integer> getParams(MethodSymbol methodSymbol) {
-    return range(0, methodSymbol.getParameters().size())
-        .boxed()
-        .collect(toImmutableBiMap(i -> methodSymbol.getParameters().get(i).name, i -> i));
+  private static ImmutableSet<Name> getParamNames(MethodSymbol methodSymbol) {
+    return methodSymbol.getParameters().stream().map(p -> p.name).collect(toImmutableSet());
   }
 
-  /**
-   * Provides a violation description with suggested parameter ordering.
-   *
-   * <p>We're not returning a suggested fix as re-ordering is not safe and might break the code.
-   */
+  /// Provides a violation description with suggested parameter ordering.
+  ///
+  /// We're not returning a suggested fix as re-ordering is not safe and might break the code.
   public String getDescription(MethodSymbol methodSymbol) {
     return "The parameters of this method are inconsistent with the overridden method."
         + " A consistent order would be: "

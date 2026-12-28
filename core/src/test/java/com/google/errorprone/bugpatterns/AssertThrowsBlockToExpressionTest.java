@@ -21,7 +21,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
-/** {@link AssertThrowsBlockToExpression}Test */
+/// [AssertThrowsBlockToExpression]Test
 @RunWith(JUnit4.class)
 public class AssertThrowsBlockToExpressionTest {
 
@@ -160,6 +160,192 @@ public class AssertThrowsBlockToExpressionTest {
 
               void f() {
                 assertThrows(IllegalArgumentException.class, () -> getAge());
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void nonStatementExpressionVariableInitializer() {
+    compilationHelper
+        .addInputLines(
+            "Test.java",
+            """
+            import static org.junit.Assert.assertThrows;
+
+            class Test {
+              int getAge() {
+                return 42;
+              }
+
+              void f(int x, boolean flag) {
+                assertThrows(
+                    IllegalArgumentException.class,
+                    () -> {
+                      var unused =
+                          switch (x) {
+                            case 1 -> getAge();
+                            default -> 0;
+                          };
+                    });
+                assertThrows(
+                    IllegalArgumentException.class,
+                    () -> {
+                      var unused = flag ? getAge() : 0;
+                    });
+                assertThrows(
+                    IllegalArgumentException.class,
+                    () -> {
+                      var unused = (getAge());
+                    });
+                assertThrows(
+                    IllegalArgumentException.class,
+                    () -> {
+                      var unused = getAge() + 1;
+                    });
+              }
+            }
+            """)
+        .expectUnchanged()
+        .doTest();
+  }
+
+  @Test
+  public void junit5() {
+    compilationHelper
+        .addInputLines(
+            "org/junit/jupiter/api/function/Executable.java",
+            """
+            package org.junit.jupiter.api.function;
+
+            @FunctionalInterface
+            public interface Executable {
+              void execute() throws Throwable;
+            }
+            """)
+        .expectUnchanged()
+        .addInputLines(
+            "org/junit/jupiter/api/Assertions.java",
+            """
+            package org.junit.jupiter.api;
+
+            import java.util.function.Supplier;
+            import org.junit.jupiter.api.function.Executable;
+
+            public class Assertions {
+              public static <T extends Throwable> T assertThrows(Class<T> expectedType, Executable executable) {
+                return null;
+              }
+
+              public static <T extends Throwable> T assertThrows(
+                  Class<T> expectedType, Executable executable, String message) {
+                return null;
+              }
+
+              public static <T extends Throwable> T assertThrows(
+                  Class<T> expectedType, Executable executable, Supplier<String> messageSupplier) {
+                return null;
+              }
+
+              public static <T extends Throwable> T assertThrowsExactly(
+                  Class<T> expectedType, Executable executable) {
+                return null;
+              }
+
+              public static <T extends Throwable> T assertThrowsExactly(
+                  Class<T> expectedType, Executable executable, String message) {
+                return null;
+              }
+
+              public static <T extends Throwable> T assertThrowsExactly(
+                  Class<T> expectedType, Executable executable, Supplier<String> messageSupplier) {
+                return null;
+              }
+            }
+            """)
+        .expectUnchanged()
+        .addInputLines(
+            "Test.java",
+            """
+            import static org.junit.jupiter.api.Assertions.assertThrows;
+            import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
+
+            class Test {
+              int getAge() {
+                return 42;
+              }
+
+              void f() {
+                assertThrows(
+                    IllegalStateException.class,
+                    () -> {
+                      System.err.println();
+                    });
+                assertThrows(
+                    IllegalStateException.class,
+                    () -> {
+                      System.err.println();
+                    },
+                    "message");
+                assertThrows(
+                    IllegalStateException.class,
+                    () -> {
+                      System.err.println();
+                    },
+                    () -> {
+                      return "message";
+                    });
+                assertThrows(
+                    IllegalStateException.class,
+                    () -> System.err.println(),
+                    () -> {
+                      System.err.println();
+                      return "message";
+                    });
+                assertThrowsExactly(
+                    IllegalStateException.class,
+                    () -> {
+                      System.err.println();
+                    });
+                assertThrowsExactly(
+                    IllegalArgumentException.class,
+                    () -> {
+                      var unused = getAge();
+                    },
+                    () -> "message");
+              }
+            }
+            """)
+        .addOutputLines(
+            "Test.java",
+            """
+            import static org.junit.jupiter.api.Assertions.assertThrows;
+            import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
+
+            class Test {
+              int getAge() {
+                return 42;
+              }
+
+              void f() {
+                assertThrows(IllegalStateException.class, () -> System.err.println());
+                assertThrows(IllegalStateException.class, () -> System.err.println(), "message");
+                assertThrows(
+                    IllegalStateException.class,
+                    () -> System.err.println(),
+                    () -> {
+                      return "message";
+                    });
+                assertThrows(
+                    IllegalStateException.class,
+                    () -> System.err.println(),
+                    () -> {
+                      System.err.println();
+                      return "message";
+                    });
+                assertThrowsExactly(IllegalStateException.class, () -> System.err.println());
+                assertThrowsExactly(IllegalArgumentException.class, () -> getAge(), () -> "message");
               }
             }
             """)

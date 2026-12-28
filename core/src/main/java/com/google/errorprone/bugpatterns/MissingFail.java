@@ -43,6 +43,8 @@ import static com.google.errorprone.matchers.method.MethodMatchers.anyMethod;
 import static com.google.errorprone.matchers.method.MethodMatchers.instanceMethod;
 import static com.google.errorprone.matchers.method.MethodMatchers.staticMethod;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.google.errorprone.BugPattern;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker.MethodTreeMatcher;
@@ -56,6 +58,7 @@ import com.google.errorprone.matchers.JUnitMatchers;
 import com.google.errorprone.matchers.Matcher;
 import com.google.errorprone.matchers.Matchers;
 import com.google.errorprone.matchers.MultiMatcher;
+import com.google.errorprone.suppliers.Supplier;
 import com.google.errorprone.util.ASTHelpers;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.CatchTree;
@@ -72,6 +75,7 @@ import com.sun.source.tree.Tree;
 import com.sun.source.tree.TryTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.tree.WhileLoopTree;
+import com.sun.source.util.TreePath;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
 import java.util.HashSet;
@@ -79,11 +83,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import javax.lang.model.element.Name;
+import org.jspecify.annotations.Nullable;
 import org.safere.Pattern;
 
-/**
- * @author schmitt@google.com (Peter Schmitt)
- */
+/// @author schmitt@google.com (Peter Schmitt)
 @BugPattern(
     altNames = "missing-fail",
     summary = "Not calling fail() when expecting an exception masks bugs",
@@ -226,10 +229,18 @@ public class MissingFail extends BugChecker implements MethodTreeMatcher {
   private static final Matcher<ClassTree> TEST_CLASS =
       Matchers.anyOf(isTestCaseDescendant, hasJUnit4TestRunner, hasJUnit4TestCases);
 
+  private static final Supplier<Cache<ClassTree, Boolean>> TEST_CLASS_CACHE =
+      VisitorState.memoize(
+          unusedState -> Caffeine.newBuilder().weakKeys().maximumSize(1000).build());
+
   @Override
   public Description matchMethod(MethodTree tree, VisitorState state) {
-    VariableNamer namer = variableNamer(state);
+    if (!isInTestClass(state)) {
+      return Description.NO_MATCH;
+    }
     new SuppressibleTreePathScanner<Void, Void>(state) {
+      private @Nullable VariableNamer namer;
+
       @Override
       public Void visitClass(ClassTree tree, Void unused) {
         // Don't descend into nested classes, as MethodTreeMatcher will be called for them
@@ -241,6 +252,9 @@ public class MissingFail extends BugChecker implements MethodTreeMatcher {
       public Void visitTry(TryTree tryTree, Void unused) {
         VisitorState tryState = state.withPath(getCurrentPath());
         if (tryTreeMatches(tryTree, tryState)) {
+          if (namer == null) {
+            namer = variableNamer(state);
+          }
           List<? extends StatementTree> tryStatements = tryTree.getBlock().getStatements();
           StatementTree lastTryStatement = tryStatements.getLast();
 
@@ -272,10 +286,8 @@ public class MissingFail extends BugChecker implements MethodTreeMatcher {
     return fixBuilder.build();
   }
 
-  /**
-   * Returns a string describing the exception type caught by the given try tree's catch
-   * statement(s), defaulting to {@code "Exception"} if more than one exception type is caught.
-   */
+  /// Returns a string describing the exception type caught by the given try tree's catch
+  /// statement(s), defaulting to `"Exception"` if more than one exception type is caught.
   private static String exceptionToString(TryTree tree, VisitorState state) {
     if (tree.getCatches().size() != 1) {
       return "Exception";
@@ -289,10 +301,6 @@ public class MissingFail extends BugChecker implements MethodTreeMatcher {
   }
 
   private static boolean tryTreeMatches(TryTree tree, VisitorState state) {
-    if (!isInClass(tree, state, TEST_CLASS)) {
-      return false;
-    }
-
     if (hasToleratedException(tree)) {
       return false;
     }
@@ -332,8 +340,19 @@ public class MissingFail extends BugChecker implements MethodTreeMatcher {
     return WHILE_TRUE_IN_BLOCK.matches(tree, state);
   }
 
-  private static boolean isInClass(TryTree tree, VisitorState state, Matcher<ClassTree> classTree) {
-    return Matchers.enclosingNode(toType(ClassTree.class, classTree)).matches(tree, state);
+  private static boolean isInTestClass(VisitorState state) {
+    Cache<ClassTree, Boolean> cache = TEST_CLASS_CACHE.get(state);
+    for (TreePath path = state.getPath().getParentPath();
+        path != null;
+        path = path.getParentPath()) {
+      if (path.getLeaf() instanceof ClassTree classTree) {
+        TreePath classPath = path;
+        if (cache.get(classTree, c -> TEST_CLASS.matches(c, state.withPath(classPath)))) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private static boolean hasBooleanAssertVariableInCatch(TryTree tree, VisitorState state) {
@@ -432,7 +451,7 @@ public class MissingFail extends BugChecker implements MethodTreeMatcher {
     }
   }
 
-  /** Matches any try-tree that is enclosed in a loop. */
+  /// Matches any try-tree that is enclosed in a loop.
   private static class InLoopMatcher implements Matcher<TryTree> {
 
     @Override
@@ -452,10 +471,8 @@ public class MissingFail extends BugChecker implements MethodTreeMatcher {
     }
   }
 
-  /**
-   * Matches any try-tree that is in a JUnit3 {@code setUp} or {@code tearDown} method, their JUnit4
-   * equivalents, a JUnit {@code suite()} method or a {@code main} method.
-   */
+  /// Matches any try-tree that is in a JUnit3 `setUp` or `tearDown` method, their JUnit4
+  /// equivalents, a JUnit `suite()` method or a `main` method.
   private static class IgnoredEnclosingMethodMatcher implements Matcher<TryTree> {
 
     @Override
@@ -477,9 +494,8 @@ public class MissingFail extends BugChecker implements MethodTreeMatcher {
     }
   }
 
-  /**
-   * Matches if any two of the given list of expressions are integer literals with different values.
-   */
+  /// Matches if any two of the given list of expressions are integer literals with different
+  /// values.
   private record UnequalIntegerLiteralMatcher(Matcher<ExpressionTree> methodSelectMatcher)
       implements Matcher<MethodInvocationTree> {
     @Override

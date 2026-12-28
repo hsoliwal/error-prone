@@ -20,6 +20,7 @@ import static com.google.errorprone.BugPattern.SeverityLevel.WARNING;
 import static com.google.errorprone.util.ASTHelpers.getAnnotationWithSimpleName;
 import static com.google.errorprone.util.ASTHelpers.hasAnnotation;
 import static com.google.errorprone.util.ASTHelpers.isConsideredFinal;
+import static com.google.errorprone.util.ASTHelpers.isMandated;
 import static com.google.errorprone.util.AnnotationNames.VAR_ANNOTATION;
 
 import com.google.errorprone.BugPattern;
@@ -43,7 +44,7 @@ import java.util.EnumSet;
 import java.util.Optional;
 import javax.lang.model.element.Modifier;
 
-/** A {@link BugChecker}; see the associated {@link BugPattern} annotation for details. */
+/// A [BugChecker]; see the associated [BugPattern] annotation for details.
 @BugPattern(
     name = "Var",
     summary = "Non-constant variable missing @Var annotation",
@@ -70,6 +71,11 @@ public class VarChecker extends BugChecker implements VariableTreeMatcher {
       return Description.NO_MATCH;
     }
     if (TreeInfo.isReceiverParam((JCTree) tree)) {
+      return Description.NO_MATCH;
+    }
+    if (isMandated(sym)) {
+      // Compact record constructor parameters are implicit; annotating the record component with
+      // @Var also annotates the final backing field and triggers IncompatibleModifiers.
       return Description.NO_MATCH;
     }
     if (forLoopVariable(tree, state.getPath())) {

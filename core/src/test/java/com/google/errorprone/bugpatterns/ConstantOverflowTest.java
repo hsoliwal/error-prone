@@ -22,7 +22,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
-/** {@link ConstantOverflow}Test */
+/// [ConstantOverflow]Test
 @RunWith(JUnit4.class)
 public class ConstantOverflowTest {
 
@@ -218,6 +218,44 @@ public class ConstantOverflowTest {
             class Test {
               void f() {
                 var x = 1L + Integer.MAX_VALUE;
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void divideByZero() {
+    testHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            class Test {
+              void f() {
+                var a = 1 / 0;
+                int b = 1 / 0;
+                long c = 1L / 0;
+                long d = 1 / 0L;
+                int e = 1 % 0;
+                long g = 1L % 0;
+                int h = 1 / (1 - 1);
+                int i = 1 + (1 / 0);
+                long j = (1L / 0L) + 1;
+                int k = 1 + (false ? 1 / 0 : 1);
+                // BUG: Diagnostic contains:
+                int l = (1000 * 1000 * 1000 * 10) / 0;
+                // BUG: Diagnostic contains:
+                int m = (1 / 0) + (1000 * 1000 * 1000 * 10);
+                // BUG: Diagnostic contains:
+                int n = 1 / (1000 * 1000 * 1000 * 10);
+                // BUG: Diagnostic contains:
+                int o = (2000 / 2) * 1000 * 1000 * 10;
+                // BUG: Diagnostic contains:
+                int p = (1000 % 3) * 1000 * 1000 * 1000 * 10;
+                // BUG: Diagnostic contains:
+                long q = (2L / 1) * Long.MAX_VALUE;
+                // BUG: Diagnostic contains:
+                long r = (5L % 3) * Long.MAX_VALUE;
               }
             }
             """)

@@ -24,7 +24,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
-/** Tests for {@link VarWithPrimitive}. */
+/// Tests for [VarWithPrimitive].
 @RunWith(JUnit4.class)
 public final class VarWithPrimitiveTest {
   private final BugCheckerRefactoringTestHelper refactoringHelper =
@@ -469,6 +469,35 @@ public final class VarWithPrimitiveTest {
             }
             """)
         .expectUnchanged()
+        .doTest();
+  }
+
+  @Test
+  public void unnamedVariables_noMatch() {
+    assume().that(Runtime.version().feature()).isAtLeast(22);
+    compilationHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.function.IntUnaryOperator;
+
+            class Test {
+              record Point(int x, int y) {}
+
+              int t(int[] values, Object o) {
+                var _ = Thread.interrupted();
+                IntUnaryOperator op = (var _) -> 0;
+                int n = op.applyAsInt(1);
+                for (var _ : values) {
+                  n++;
+                }
+                if (o instanceof Point(var _, int y)) {
+                  return n + y;
+                }
+                return n;
+              }
+            }
+            """)
         .doTest();
   }
 }

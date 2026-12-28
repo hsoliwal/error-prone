@@ -24,6 +24,8 @@ import static com.google.errorprone.matchers.Matchers.annotations;
 import static com.google.errorprone.util.ASTHelpers.getStartPosition;
 import static com.google.errorprone.util.ASTHelpers.getSymbol;
 import static com.google.errorprone.util.ASTHelpers.hasExplicitSource;
+import static com.google.errorprone.util.ASTHelpers.isCompactRecordConstructor;
+import static com.google.errorprone.util.ASTHelpers.isGeneratedConstructor;
 import static com.google.errorprone.util.FindIdentifiers.findIdent;
 import static com.google.errorprone.util.MoreAnnotations.isTypeAnnotation;
 
@@ -65,10 +67,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Discourages using multiple names to refer to the same type within a file (e.g. both {@code
- * OuterClass.InnerClass} and {@code InnerClass}).
- */
+/// Discourages using multiple names to refer to the same type within a file (e.g. both
+/// `OuterClass.InnerClass` and `InnerClass`).
 @BugPattern(
     severity = SeverityLevel.WARNING,
     summary =
@@ -88,6 +88,21 @@ public final class DifferentNameButSame extends BugChecker implements Compilatio
       @Override
       public Void visitCase(CaseTree caseTree, Void unused) {
         return null;
+      }
+
+      @Override
+      public Void visitMethod(MethodTree methodTree, Void unused) {
+        if (isGeneratedConstructor(methodTree)) {
+          return null;
+        }
+        if (isCompactRecordConstructor(methodTree)) {
+          // Compact constructor parameters are synthesized from the record header; skip them so
+          // their copied type trees aren't treated as separate occurrences.
+          scan(methodTree.getModifiers(), null);
+          scan(methodTree.getBody(), null);
+          return null;
+        }
+        return super.visitMethod(methodTree, null);
       }
 
       @Override
@@ -229,13 +244,10 @@ public final class DifferentNameButSame extends BugChecker implements Compilatio
         || tree instanceof VariableTree;
   }
 
-  /**
-   * Checks whether the symbol with {@code name} is visible from the position encoded in {@code
-   * state}.
-   *
-   * <p>This is not fool-proof by any means: it doesn't check that the symbol actually has the same
-   * meaning.
-   */
+  /// Checks whether the symbol with `name` is visible from the position encoded in `state`.
+  ///
+  /// This is not fool-proof by any means: it doesn't check that the symbol actually has the same
+  /// meaning.
   private static boolean visibleAndReferToSameThing(
       String name, ImmutableList<TreePath> locations, VisitorState state) {
     String firstComponent = name.contains(".") ? name.substring(0, name.indexOf(".")) : name;

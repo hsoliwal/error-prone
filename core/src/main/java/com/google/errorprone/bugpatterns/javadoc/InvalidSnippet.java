@@ -17,7 +17,7 @@
 package com.google.errorprone.bugpatterns.javadoc;
 
 import static com.google.errorprone.BugPattern.SeverityLevel.WARNING;
-import static com.google.errorprone.bugpatterns.javadoc.Utils.diagnosticPosition;
+import static com.google.errorprone.bugpatterns.javadoc.JavadocUtils.diagnosticPosition;
 
 import com.google.errorprone.BugPattern;
 import com.google.errorprone.VisitorState;
@@ -27,6 +27,7 @@ import com.google.errorprone.bugpatterns.BugChecker.MethodTreeMatcher;
 import com.google.errorprone.bugpatterns.BugChecker.VariableTreeMatcher;
 import com.google.errorprone.matchers.Description;
 import com.sun.source.doctree.AttributeTree;
+import com.sun.source.doctree.AttributeTree.ValueKind;
 import com.sun.source.doctree.DocTree;
 import com.sun.source.doctree.ErroneousTree;
 import com.sun.source.doctree.SnippetTree;
@@ -36,7 +37,7 @@ import com.sun.source.tree.VariableTree;
 import com.sun.source.util.DocTreePath;
 import com.sun.source.util.DocTreePathScanner;
 
-/** A bug pattern; see the summary. */
+/// A bug pattern; see the summary.
 @BugPattern(summary = "This tag is invalid.", severity = WARNING, documentSuppression = false)
 public final class InvalidSnippet extends BugChecker
     implements ClassTreeMatcher, MethodTreeMatcher, VariableTreeMatcher {
@@ -47,7 +48,7 @@ public final class InvalidSnippet extends BugChecker
 
   @Override
   public Description matchClass(ClassTree classTree, VisitorState state) {
-    DocTreePath path = Utils.getDocTreePath(state);
+    DocTreePath path = JavadocUtils.getDocTreePath(state);
     if (path != null) {
       scanTags(state, path);
     }
@@ -56,7 +57,7 @@ public final class InvalidSnippet extends BugChecker
 
   @Override
   public Description matchMethod(MethodTree methodTree, VisitorState state) {
-    DocTreePath path = Utils.getDocTreePath(state);
+    DocTreePath path = JavadocUtils.getDocTreePath(state);
     if (path != null) {
       scanTags(state, path);
     }
@@ -65,7 +66,7 @@ public final class InvalidSnippet extends BugChecker
 
   @Override
   public Description matchVariable(VariableTree variableTree, VisitorState state) {
-    DocTreePath path = Utils.getDocTreePath(state);
+    DocTreePath path = JavadocUtils.getDocTreePath(state);
     if (path != null) {
       scanTags(state, path);
     }
@@ -97,8 +98,11 @@ public final class InvalidSnippet extends BugChecker
     public Void visitSnippet(SnippetTree snippetTree, Void unused) {
       if (snippetTree.getBody() == null) {
         if (snippetTree.getAttributes().stream()
-            .anyMatch(
-                a -> a instanceof AttributeTree attr && attr.getName().contentEquals("file"))) {
+            .anyMatch(a ->
+                a instanceof AttributeTree attr
+                    && attr.getValueKind() != ValueKind.EMPTY
+                    && (attr.getName().contentEquals("file")
+                        || attr.getName().contentEquals("class")))) {
           return super.visitSnippet(snippetTree, null);
         }
         String message =

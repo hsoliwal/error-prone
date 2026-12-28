@@ -22,7 +22,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
-/** Unit tests for {@link com.google.errorprone.bugpatterns.SizeGreaterThanOrEqualsZero} */
+/// Unit tests for [com.google.errorprone.bugpatterns.SizeGreaterThanOrEqualsZero]
 @RunWith(JUnit4.class)
 @Ignore("b/130669807")
 public class SizeGreaterThanOrEqualsZeroTest {
@@ -284,26 +284,6 @@ public class SizeGreaterThanOrEqualsZeroNegativeCases {
             public class TestProtoOrBuilder {
               public boolean test(TestProtoMessageOrBuilder orBld) {
                 // BUG: Diagnostic contains: !orBld.getMultiFieldList().isEmpty()
-                return orBld.getMultiFieldCount() >= 0;
-              }
-            }
-            """)
-        .doTest();
-  }
-
-  @Test
-  public void protoOrBuilderCount_flagDisabled() {
-    compilationHelper
-        .setArgs("-XepOpt:SizeGreaterThanOrEqualsZero:CheckLiteProtos=false")
-        .addSourceLines(
-            "TestProtoOrBuilder.java",
-            """
-            package com.google.errorprone.bugpatterns.testdata;
-
-            import com.google.errorprone.bugpatterns.proto.ProtoTest.TestProtoMessageOrBuilder;
-
-            public class TestProtoOrBuilder {
-              public boolean test(TestProtoMessageOrBuilder orBld) {
                 return orBld.getMultiFieldCount() >= 0;
               }
             }

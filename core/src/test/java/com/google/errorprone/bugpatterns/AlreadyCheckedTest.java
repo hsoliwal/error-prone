@@ -21,7 +21,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
-/** Unit tests for {@link AlreadyChecked}. */
+/// Unit tests for [AlreadyChecked].
 @RunWith(JUnit4.class)
 public final class AlreadyCheckedTest {
   private final CompilationTestHelper helper =
@@ -710,6 +710,30 @@ public final class AlreadyCheckedTest {
                   // BUG: Diagnostic contains: false
                 } else if (b) {
                 }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void i6506() {
+    helper
+        .addSourceLines(
+            "Test.java",
+            """
+            class Test {
+              String test(String someArg, Result result) {
+                if (someArg.isEmpty()) {
+                  return "some-reply";
+                }
+                return switch (result) {
+                  case Result.Nah(final var reason) -> reason;
+                };
+              }
+
+              sealed interface Result {
+                record Nah(String reason) implements Result {}
               }
             }
             """)

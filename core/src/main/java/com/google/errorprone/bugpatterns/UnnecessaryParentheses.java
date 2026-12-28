@@ -33,7 +33,7 @@ import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.Tree;
 
-/** A {@link BugChecker}; see the associated {@link BugPattern} annotation for details. */
+/// A [BugChecker]; see the associated [BugPattern] annotation for details.
 @BugPattern(
     summary =
         "These parentheses are unnecessary; it is unlikely the code will be misinterpreted without"
@@ -63,6 +63,9 @@ public class UnnecessaryParentheses extends BugChecker
         return NO_MATCH;
       }
       default -> {}
+    }
+    if (!hasExplicitSource(tree, state)) {
+      return NO_MATCH;
     }
     if (ASTHelpers.requiresParentheses(expression, state)) {
       return NO_MATCH;
