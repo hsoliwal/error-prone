@@ -184,6 +184,35 @@ public class ParameterTest {
   }
 
   @Test
+  public void getName_stripsAccessorAfterLeadingUnderscores() {
+    CompilationTestHelper.newInstance(PrintNameOfFirstArgument.class, getClass())
+        // A substring match for First would also accept tFirst.
+        .expectErrorMessage("first", message -> message.matches("(?s).*\\bFirst\\b.*"))
+        .expectErrorMessage("ready", message -> message.matches("(?s).*\\bReady\\b.*"))
+        .expectErrorMessage("value", message -> message.matches("(?s).*\\b_Value\\b.*"))
+        .addSourceLines(
+            "Test.java",
+            """
+            abstract class Test {
+              abstract Object _getFirst();
+              abstract Object __isReady();
+              abstract Object ___set_Value();
+              abstract void target(Object o);
+
+              void test() {
+                // BUG: Diagnostic matches: first
+                target(_getFirst());
+                // BUG: Diagnostic matches: ready
+                target(__isReady());
+                // BUG: Diagnostic matches: value
+                target(___set_Value());
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void getName_usesEnclosingClass_fromMethodOnlyContainingGetWithNoReceiver() {
     CompilationTestHelper.newInstance(PrintNameOfFirstArgument.class, getClass())
         .addSourceLines(
