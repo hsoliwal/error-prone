@@ -27,6 +27,16 @@ import org.junit.runners.JUnit4;
 public class NeedlemanWunschEditDistanceTest {
 
   @Test
+  public void longGapCostsTheSameInEitherDirection() {
+    String longer = "a".repeat(1_000_000);
+    // One gap opening and one continuation charge per deleted or inserted character.
+    assertThat(NeedlemanWunschEditDistance.getEditDistance(longer, "a", true, 1, 1, 1))
+        .isEqualTo(longer.length());
+    assertThat(NeedlemanWunschEditDistance.getEditDistance("a", longer, true, 1, 1, 1))
+        .isEqualTo(longer.length());
+  }
+
+  @Test
   public void expensiveGapsDoNotBeatAnExactMatch() {
     assertThat(NeedlemanWunschEditDistance.getEditDistance("a", "a", true, 1, Integer.MAX_VALUE, 0))
         .isEqualTo(0);
