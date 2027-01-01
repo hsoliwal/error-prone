@@ -20,6 +20,7 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import static java.util.Objects.requireNonNull;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.CharMatcher;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
@@ -209,7 +210,10 @@ final class Parameter {
             // recursively try to get a name from the receiver
             yield getArgumentName(receiver);
           } else {
-            yield name.substring(firstTerm.length());
+            // The term splitter ignores leading underscores. Locate the prefix in the
+            // original spelling to preserve the case and separators of the suffix.
+            int prefixStart = CharMatcher.isNot('_').indexIn(name);
+            yield name.substring(prefixStart + firstTerm.length());
           }
         } else {
           yield name;
