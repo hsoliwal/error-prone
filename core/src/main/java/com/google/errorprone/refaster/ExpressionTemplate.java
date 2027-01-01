@@ -31,6 +31,7 @@ import com.google.errorprone.refaster.annotation.AlsoNegation;
 import com.google.errorprone.refaster.annotation.UseImportPolicy;
 import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.util.TreePath;
 import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.api.JavacTrees;
 import com.sun.tools.javac.code.Type;
@@ -46,6 +47,9 @@ import com.sun.tools.javac.tree.JCTree.JCConditional;
 import com.sun.tools.javac.tree.JCTree.JCExpression;
 import com.sun.tools.javac.tree.JCTree.JCFieldAccess;
 import com.sun.tools.javac.tree.JCTree.JCInstanceOf;
+import com.sun.tools.javac.tree.JCTree.JCMemberReference;
+import com.sun.tools.javac.tree.JCTree.JCNewClass;
+import com.sun.tools.javac.tree.JCTree.JCPrimitiveTypeTree;
 import com.sun.tools.javac.tree.JCTree.JCTypeCast;
 import com.sun.tools.javac.tree.JCTree.JCUnary;
 import com.sun.tools.javac.tree.TreeInfo;
@@ -54,20 +58,21 @@ import com.sun.tools.javac.util.List;
 import com.sun.tools.javac.util.Warner;
 import java.io.IOException;
 import java.io.StringWriter;
+import java.io.UncheckedIOException;
 import java.lang.annotation.Annotation;
 import java.util.Map;
 import java.util.Optional;
 import java.util.logging.Logger;
 import org.jspecify.annotations.Nullable;
 
-/**
- * Implementation of a template to match and replace an expression anywhere in an AST.
- *
- * @author lowasser@google.com (Louis Wasserman)
- */
+/// Implementation of a template to match and replace an expression anywhere in an AST.
+///
+/// @author lowasser@google.com (Louis Wasserman)
 @AutoValue
 public abstract class ExpressionTemplate extends Template<ExpressionTemplateMatch>
     implements Unifiable<JCExpression> {
+  private static final long serialVersionUID = 0;
+
   private static final Logger logger = Logger.getLogger(ExpressionTemplate.class.toString());
 
   public static ExpressionTemplate create(UExpression expression, UType returnType) {
@@ -134,13 +139,32 @@ public abstract class ExpressionTemplate extends Template<ExpressionTemplateMatc
         returnType());
   }
 
-  /** Returns the matches of this template against the specified target AST. */
+  /// Returns the matches of this template against the specified target AST.
   @Override
   public Iterable<ExpressionTemplateMatch> match(
       JCTree target, Context context, JCCompilationUnit compilationUnit) {
     if (target instanceof JCExpression targetExpr) {
       Optional<Unifier> unifier =
-          unify(targetExpr, new Unifier(context, compilationUnit)).findFirst();
+          unify(
+                  targetExpr,
+                  new Unifier(context, compilationUnit, expressionArgumentTypes(), autoboxing()))
+              .findFirst();
+      if (unifier.isPresent()) {
+        return ImmutableList.of(new ExpressionTemplateMatch(targetExpr, unifier.get()));
+      }
+    }
+    return ImmutableList.of();
+  }
+
+  @Override
+  Iterable<ExpressionTemplateMatch> match(
+      JCTree target, Unifier.MatchContext matchContext, @Nullable TreePath currentPath) {
+    if (target instanceof JCExpression targetExpr) {
+      Optional<Unifier> unifier =
+          unify(
+                  targetExpr,
+                  new Unifier(matchContext, currentPath, expressionArgumentTypes(), autoboxing()))
+              .findFirst();
       if (unifier.isPresent()) {
         return ImmutableList.of(new ExpressionTemplateMatch(targetExpr, unifier.get()));
       }
@@ -152,11 +176,9 @@ public abstract class ExpressionTemplate extends Template<ExpressionTemplateMatc
     return b == null || b;
   }
 
-  /**
-   * Placeholders' verification step only checks that they use variables that haven't *yet* been
-   * matched to another local variable. This scanner reruns the verification step for the whole
-   * tree, returning false if a violation was found, and true or null otherwise.
-   */
+  /// Placeholders' verification step only checks that they use variables that haven't *yet* been
+  /// matched to another local variable. This scanner reruns the verification step for the whole
+  /// tree, returning false if a violation was found, and true or null otherwise.
   static final TreeScanner<Boolean, Unifier> PLACEHOLDER_VERIFIER =
       new TreeScanner<Boolean, Unifier>() {
         @Override
@@ -230,40 +252,42 @@ public abstract class ExpressionTemplate extends Template<ExpressionTemplateMatc
             });
   }
 
-  /**
-   * Generates a {@link SuggestedFix} replacing the specified match (usually of another template)
-   * with this template.
-   */
+  /// Generates a [SuggestedFix] replacing the specified match (usually of another template) with
+  /// this template.
   @Override
   public Fix replace(ExpressionTemplateMatch match) {
     Inliner inliner = match.createInliner();
     if (annotations().containsKey(UseImportPolicy.class)) {
       inliner.setImportPolicy(annotations().getInstance(UseImportPolicy.class).value());
     }
-    int prec = getPrecedence(match.getLocation(), inliner);
+    JCTree leaf = match.getLocation();
+    JCTree parent =
+        (JCTree)
+            JavacTrees.instance(inliner.getContext())
+                .getPath(inliner.compilationUnit(), leaf)
+                .getParentPath()
+                .getLeaf();
+    int prec = getPrecedence(leaf, parent);
     SuggestedFix.Builder fix = SuggestedFix.builder();
     try {
       StringWriter writer = new StringWriter();
       pretty(inliner, writer).printExpr(expression().inline(inliner), prec);
-      fix.replace(match.getLocation(), writer.toString());
+      String replacement = writer.toString();
+      if (parentNeedsParensForSign(leaf, parent, replacement, inliner)) {
+        replacement = "(" + replacement + ")";
+      }
+      fix.replace(leaf, replacement);
     } catch (CouldNotResolveImportException e) {
       logger.log(SEVERE, "Failure to resolve in replacement", e);
     } catch (IOException e) {
-      throw new RuntimeException(e);
+      throw new UncheckedIOException(e);
     }
     return addImports(inliner, fix);
   }
 
-  /**
-   * Returns the precedence level appropriate for unambiguously printing leaf as a subexpression of
-   * its parent.
-   */
-  private static int getPrecedence(JCTree leaf, Inliner inliner) {
-    JCCompilationUnit comp = inliner.compilationUnit();
-    JCTree parent =
-        (JCTree)
-            JavacTrees.instance(inliner.getContext()).getPath(comp, leaf).getParentPath().getLeaf();
-
+  /// Returns the precedence level appropriate for unambiguously printing leaf as a subexpression of
+  /// its parent.
+  private static int getPrecedence(JCTree leaf, JCTree parent) {
     // In general, this should match the logic in com.sun.tools.javac.tree.Pretty.
     //
     // TODO(mdempsky): There are probably cases where we could omit parentheses
@@ -291,7 +315,43 @@ public abstract class ExpressionTemplate extends Template<ExpressionTemplateMatc
           (arrayAccess.indexed == leaf) ? TreeInfo.postfixPrec : TreeInfo.noPrec;
       case JCFieldAccess fieldAccess ->
           (fieldAccess.selected == leaf) ? TreeInfo.postfixPrec : TreeInfo.noPrec;
+      case JCMemberReference memberRef ->
+          (memberRef.expr == leaf) ? TreeInfo.postfixPrec : TreeInfo.noPrec;
+      case JCNewClass newClass -> (newClass.encl == leaf) ? TreeInfo.postfixPrec : TreeInfo.noPrec;
       default -> TreeInfo.noPrec;
     };
+  }
+
+  private static boolean parentNeedsParensForSign(
+      JCTree leaf, JCTree parent, String replacement, Inliner inliner) throws IOException {
+    return switch (parent) {
+      case JCTypeCast typeCast ->
+          typeCast.expr == leaf
+              && !(typeCast.clazz instanceof JCPrimitiveTypeTree)
+              && (replacement.startsWith("-") || replacement.startsWith("+"));
+      case JCUnary unary ->
+          unary.arg == leaf
+              && ((unary.getTag() == JCTree.Tag.NEG && replacement.startsWith("-"))
+                  || (unary.getTag() == JCTree.Tag.POS && replacement.startsWith("+")));
+      case JCBinary binary ->
+          binary.rhs == leaf
+              && ((binary.getTag() == JCTree.Tag.MINUS
+                      && replacement.startsWith("-")
+                      && isImmediatelyPrecededBy(leaf, '-', inliner))
+                  || (binary.getTag() == JCTree.Tag.PLUS
+                      && replacement.startsWith("+")
+                      && isImmediatelyPrecededBy(leaf, '+', inliner)));
+      default -> false;
+    };
+  }
+
+  private static boolean isImmediatelyPrecededBy(JCTree leaf, char ch, Inliner inliner)
+      throws IOException {
+    int startPos = leaf.getStartPosition();
+    if (startPos <= 0) {
+      return false;
+    }
+    CharSequence source = inliner.compilationUnit().getSourceFile().getCharContent(false);
+    return startPos <= source.length() && source.charAt(startPos - 1) == ch;
   }
 }

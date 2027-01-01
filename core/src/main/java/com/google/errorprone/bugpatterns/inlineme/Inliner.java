@@ -65,6 +65,7 @@ import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
+import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.UnaryTree;
@@ -78,14 +79,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.stream.IntStream;
 import javax.inject.Inject;
 
-/**
- * Checker that performs the inlining at call-sites (where the invoked APIs are annotated as
- * {@code @InlineMe}).
- */
+/// Checker that performs the inlining at call-sites (where the invoked APIs are annotated as
+/// `@InlineMe`).
 @BugPattern(
     name = "InlineMeInliner",
     summary = "Callers of this API should be inlined.",
@@ -298,15 +298,6 @@ public final class Inliner extends BugChecker
             }
           });
     } else {
-      if (replacement.equals("this")) { // e.g.: foo.b() -> foo
-        Tree parent = state.getPath().getParentPath().getLeaf();
-        // If the receiver is a side-effect-free expression and the whole expression is standalone,
-        // the receiver likely can't stand on its own (e.g.: "foo;" is not a valid statement while
-        // "foo.noOpMethod();" is).
-        if (parent instanceof ExpressionStatementTree && !hasSideEffect(receiver)) {
-          return describe(parent, SuggestedFix.delete(parent), api);
-        }
-      }
       visitIdentifiers(
           replacementExpression,
           (node, unused) -> {
@@ -334,12 +325,14 @@ public final class Inliner extends BugChecker
       boolean mayRequireParens =
           i < callingVars.size() && requiresParentheses(callingVars.get(i), state);
 
+      AtomicBoolean varUsed = new AtomicBoolean(false);
       visitIdentifiers(
           replacementExpression,
           (node, path) -> {
             if (!node.getName().contentEquals(varName)) {
               return;
             }
+            varUsed.set(true);
             // Substituting into a method invocation never requires parens.
             boolean outerNeverRequiresParens =
                 path.size() < 2 || getArguments(path.get(path.size() - 2)).contains(node);
@@ -361,6 +354,31 @@ public final class Inliner extends BugChecker
                       : replacementResult);
             }
           });
+
+      // Don't silently drop a call-site argument that may have side effects (or throw a checked
+      // exception caught by an enclosing try block).
+      if (!varUsed.get()
+          && hasDroppedArgWithSideEffect(
+              callingVars, i, symbol.isVarArgs() && i == varNames.size() - 1)) {
+        return Description.NO_MATCH;
+      }
+    }
+
+    // e.g.: foo.b() -> foo
+    if (!Strings.isNullOrEmpty(receiverString)
+        && replacement.equals("this")
+        && state.getPath().getParentPath().getLeaf() instanceof ExpressionStatementTree parent) {
+      if (!mayHaveSideEffect(receiver)) {
+        // If the receiver is a side-effect-free expression and the whole expression is standalone,
+        // the receiver likely can't stand on its own (e.g.: "foo;" is not a valid statement while
+        // "foo.noOpMethod();" is).
+        return describe(parent, SuggestedFix.delete(parent), api);
+      }
+      if (!(receiver instanceof MethodInvocationTree || receiver instanceof NewClassTree)) {
+        // The receiver has side effects (e.g., `(a = b)` or `clients[i++]`), so we can't delete it,
+        // nor is it a valid standalone StatementExpression (JLS §14.8).
+        return Description.NO_MATCH;
+      }
     }
 
     substituteTypeArguments(
@@ -377,6 +395,41 @@ public final class Inliner extends BugChecker
             : fixedReplacement);
 
     return maybeCheckFixCompiles(tree, state, fixBuilder.build(), api);
+  }
+
+  private static boolean hasDroppedArgWithSideEffect(
+      List<? extends ExpressionTree> callingVars, int paramIndex, boolean isVarArgsParam) {
+    int endIndex = isVarArgsParam ? callingVars.size() : paramIndex + 1;
+    for (int j = paramIndex; j < endIndex; j++) {
+      if (mayHaveSideEffect(callingVars.get(j))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // SideEffectAnalysis.hasSideEffect does not flag plain assignments (e.g. `x = 1`) or switch
+  // expressions (which can throw checked exceptions or run side effects via try-with-resources,
+  // loops, etc.).
+  private static boolean mayHaveSideEffect(ExpressionTree expression) {
+    if (hasSideEffect(expression)) {
+      return true;
+    }
+    AtomicBoolean found = new AtomicBoolean(false);
+    new TreeScanner<Void, Void>() {
+      @Override
+      public Void visitAssignment(AssignmentTree tree, Void unused) {
+        found.set(true);
+        return null;
+      }
+
+      @Override
+      public Void visitSwitchExpression(SwitchExpressionTree tree, Void unused) {
+        found.set(true);
+        return null;
+      }
+    }.scan(expression, null);
+    return found.get();
   }
 
   private static JavacParser newParser(String replacement, VisitorState state) {
@@ -404,26 +457,18 @@ public final class Inliner extends BugChecker
     };
   }
 
-  /**
-   * Substitutes type arguments from the call-site into type parameters present in the {@code
-   * replacementExpression}.
-   *
-   * <ul>
-   *   <li>If the caller explicitly provides type arguments (e.g. {@code Client.<String>before()}),
-   *       any occurrences of {@code T} in {@code replacementExpression} (such as {@code
-   *       Client.<T>after()} or {@code (T) obj}) are substituted with {@code String}.
-   *   <li>If the caller omits type arguments (e.g. {@code Client.before()}), unsubstituted type
-   *       parameters in the replacement are simplified so the inlined code compiles cleanly:
-   *       <ul>
-   *         <li>{@code Client.<T>after()} becomes {@code Client.after()} (allowing compiler type
-   *             inference).
-   *         <li>{@code new ArrayList<T>()} becomes {@code new ArrayList<>()} (using diamond
-   *             syntax).
-   *         <li>{@code (T) obj} becomes {@code obj} (allowing type inference if the cast is
-   *             unnecessary; checked by {@code maybeCheckFixCompiles}).
-   *       </ul>
-   * </ul>
-   */
+  /// Substitutes type arguments from the call-site into type parameters present in the
+  /// `replacementExpression`.
+  ///
+  /// - If the caller explicitly provides type arguments (e.g. `Client.<String>before()`), any
+  ///   occurrences of `T` in `replacementExpression` (such as `Client.<T>after()` or `(T) obj`) are
+  ///   substituted with `String`.
+  /// - If the caller omits type arguments (e.g. `Client.before()`), unsubstituted type parameters
+  ///   in the replacement are simplified so the inlined code compiles cleanly:
+  ///   - `Client.<T>after()` becomes `Client.after()` (allowing compiler type inference).
+  ///   - `new ArrayList<T>()` becomes `new ArrayList<>()` (using diamond syntax).
+  ///   - `(T) obj` becomes `obj` (allowing type inference if the cast is unnecessary; checked by
+  ///     `maybeCheckFixCompiles`).
   private static void substituteTypeArguments(
       ExpressionTree tree,
       MethodSymbol symbol,
@@ -478,11 +523,9 @@ public final class Inliner extends BugChecker
         });
   }
 
-  /**
-   * When type arguments are omitted at the call-site, type variables cannot be directly substituted
-   * with concrete types. This method cleans up unresolvable type variables within the replacement
-   * expression to allow standard compiler type inference to resolve the types instead.
-   */
+  /// When type arguments are omitted at the call-site, type variables cannot be directly
+  /// substituted with concrete types. This method cleans up unresolvable type variables within the
+  /// replacement expression to allow standard compiler type inference to resolve the types instead.
   private static void stripUnsubstitutedTypeParameters(
       ImmutableSet<String> typeParamNames,
       ExpressionTree replacementExpression,
@@ -546,15 +589,13 @@ public final class Inliner extends BugChecker
                     && typeParamNames.contains(it.getName().toString()));
   }
 
-  /**
-   * Checks whether an expression requires parentheses when substituting in.
-   *
-   * <p>{@code treePath} is the original path including the old tree at the tip; {@code replacement}
-   * is the proposed replacement tree.
-   *
-   * <p>This was originally from {@link com.google.errorprone.util.ASTHelpers#requiresParentheses}
-   * but is heavily specialised for this use case.
-   */
+  /// Checks whether an expression requires parentheses when substituting in.
+  ///
+  /// `treePath` is the original path including the old tree at the tip; `replacement` is the
+  /// proposed replacement tree.
+  ///
+  /// This was originally from [com.google.errorprone.util.ASTHelpers#requiresParentheses] but is
+  /// heavily specialised for this use case.
   private static boolean inliningRequiresParentheses(
       TreePath treePath, ExpressionTree replacement) {
     var originalExpression = treePath.getLeaf();
@@ -685,22 +726,20 @@ public final class Inliner extends BugChecker
           + extraMessage();
     }
 
-    /** Returns {@code FullyQualifiedClassName#methodName}. */
+    /// Returns `FullyQualifiedClassName#methodName`.
     final String methodId() {
       return format("%s#%s", className(), methodName());
     }
 
-    /**
-     * Returns a short, human readable description of this API in markdown format (e.g., {@code
-     * `ClassName.methodName()`}).
-     */
+    /// Returns a short, human-readable description of this API formatted as Markdown (for example,
+    /// `` `ClassName.methodName()` ``).
     final String shortName() {
       String humanReadableClassName =
           packageName().map(pn -> className().replaceFirst(pn + ".", "")).orElse(className());
       return format("`%s.%s()`", humanReadableClassName, methodName());
     }
 
-    /** Returns the simple class name (e.g., {@code ClassName}). */
+    /// Returns the simple class name (e.g., `ClassName`).
     final String simpleClassName() {
       return Iterables.getLast(CLASS_NAME_SPLITTER.split(className()));
     }

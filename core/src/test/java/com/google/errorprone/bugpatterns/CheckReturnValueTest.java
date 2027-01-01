@@ -16,8 +16,10 @@
 
 package com.google.errorprone.bugpatterns;
 
+import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.TruthJUnit.assume;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.Assert.assertThrows;
 
 import com.google.common.base.Joiner;
 import com.google.errorprone.BugCheckerRefactoringTestHelper;
@@ -32,9 +34,7 @@ import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
-/**
- * @author eaftan@google.com (Eddie Aftandilian)
- */
+/// @author eaftan@google.com (Eddie Aftandilian)
 @RunWith(JUnit4.class)
 public class CheckReturnValueTest {
 
@@ -761,7 +761,7 @@ class Test {
         .doTest();
   }
 
-  /** Test class containing a method annotated with @CRV. */
+  /// Test class containing a method annotated with @CRV.
   public static final class CRVTest {
     @com.google.errorprone.annotations.CheckReturnValue
     public static int f() {
@@ -1105,6 +1105,30 @@ class Test {
             }
             """)
         .doTest();
+  }
+
+  @Test
+  public void allMethods_withExternallyConfiguredIgnoreList_malformedEntryThrows() {
+    AssertionError error =
+        assertThrows(
+            AssertionError.class,
+            () ->
+                compileWithExternalApis("not_a_valid_api_entry")
+                    .addSourceLines(
+                        "Test.java",
+                        """
+                        class Test {
+                          int f() {
+                            return 0;
+                          }
+
+                          void g() {
+                            f();
+                          }
+                        }
+                        """)
+                    .doTest());
+    assertThat(error).hasMessageThat().contains("Invalid API entry: not_a_valid_api_entry");
   }
 
   @Test

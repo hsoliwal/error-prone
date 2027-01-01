@@ -26,7 +26,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
-/** Tests for {@link UnusedVariable}. */
+/// Tests for [UnusedVariable].
 @RunWith(JUnit4.class)
 public class UnusedVariableTest {
 
@@ -2520,6 +2520,46 @@ public class UnusedVariableTest {
               static <T> AtomicReferenceFieldUpdater<T, Foo> updater(Class<T> ownerClass) {
                 return AtomicReferenceFieldUpdater.newUpdater(ownerClass, Foo.class, "value");
               }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void exemptedByR8KeepAnnoAnnotations() {
+    helper
+        .addSourceLines(
+            "com/android/tools/r8/keepanno/annotations/KeepForApi.java",
+            """
+            package com.android.tools.r8.keepanno.annotations;
+
+            public @interface KeepForApi {}
+            """)
+        .addSourceLines(
+            "com/android/tools/r8/keepanno/annotations/UsedByNative.java",
+            """
+            package com.android.tools.r8.keepanno.annotations;
+
+            public @interface UsedByNative {}
+            """)
+        .addSourceLines(
+            "com/android/tools/r8/keepanno/annotations/UsedByReflection.java",
+            """
+            package com.android.tools.r8.keepanno.annotations;
+
+            public @interface UsedByReflection {}
+            """)
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.android.tools.r8.keepanno.annotations.KeepForApi;
+            import com.android.tools.r8.keepanno.annotations.UsedByNative;
+            import com.android.tools.r8.keepanno.annotations.UsedByReflection;
+
+            class Test {
+              @KeepForApi private int keptForApi;
+              @UsedByNative private int usedByNative;
+              @UsedByReflection private int usedByReflection;
             }
             """)
         .doTest();

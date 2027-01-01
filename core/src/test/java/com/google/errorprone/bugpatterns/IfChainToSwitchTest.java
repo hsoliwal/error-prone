@@ -27,7 +27,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
-/** Tests for {@link IfChainToSwitch}. */
+/// Tests for [IfChainToSwitch].
 @RunWith(JUnit4.class)
 public final class IfChainToSwitchTest {
   private static final String SUIT =
@@ -1425,6 +1425,85 @@ public final class IfChainToSwitchTest {
   }
 
   @Test
+  public void ifChain_enumConstantViaExpressionReceiver_noError() {
+    // `computeSuit().DIAMOND` evaluates `computeSuit()`, which a `case DIAMOND` label would not
+    helper
+        .addSourceLines(
+            "Test.java",
+            """
+            class Test {
+              static Suit computeSuit() {
+                throw new AssertionError();
+              }
+
+              public void foo(Suit suit) {
+                if (suit == Suit.CLUB) {
+                  System.out.println("club");
+                } else if (suit == computeSuit().DIAMOND) {
+                  System.out.println("diamond");
+                } else if (suit == Suit.HEART) {
+                  System.out.println("heart");
+                } else {
+                  System.out.println("other");
+                }
+              }
+            }
+            """)
+        .setArgs(ENABLE_MAIN, DISABLE_SAFE, MIN_CHAIN_LENGTH_3)
+        .doTest();
+  }
+
+  @Test
+  public void ifChain_enumConstantBySimpleName_error() {
+    // Enum constants referenced by their simple names (`RED`) are valid `case` labels
+    refactoringHelper
+        .addInputLines(
+            "Color.java",
+            """
+            enum Color {
+              RED,
+              GREEN,
+              BLUE,
+              YELLOW;
+
+              static void foo(Color c) {
+                if (c == RED) {
+                  System.out.println("red");
+                } else if (c == GREEN) {
+                  System.out.println("green");
+                } else if (BLUE == c) {
+                  System.out.println("blue");
+                } else {
+                  System.out.println("other");
+                }
+              }
+            }
+            """)
+        .addOutputLines(
+            "Color.java",
+            """
+            enum Color {
+              RED,
+              GREEN,
+              BLUE,
+              YELLOW;
+
+              static void foo(Color c) {
+                switch (c) {
+                  case RED -> System.out.println("red");
+                  case GREEN -> System.out.println("green");
+                  case BLUE -> System.out.println("blue");
+                  default -> System.out.println("other");
+                }
+              }
+            }
+            """)
+        .setArgs(ENABLE_MAIN, DISABLE_SAFE, MIN_CHAIN_LENGTH_3)
+        .setFixChooser(IfChainToSwitchTest::assertOneFixAndChoose)
+        .doTest();
+  }
+
+  @Test
   public void ifChain_dupeEnum_noError() {
     // Duplicate enum
     helper
@@ -2546,6 +2625,245 @@ public final class IfChainToSwitchTest {
   }
 
   @Test
+  public void ifChain_guardConstantFalseExpression_noError() {
+    // A guard cannot be a non-literal constant expression with value `false`.
+    // TODO(b/381096427): IfChainToSwitch only rejects literal `false` guards, so it emits an
+    // invalid `switch` with constant-`false` guards (`FALSE_FLAG` and `!true`). This should be
+    // expectUnchanged().
+    refactoringHelper
+        .addInputLines(
+            "Test.java",
+            """
+            class Test {
+              private static final boolean FALSE_FLAG = false;
+
+              public void foo(Object o) {
+                if (o instanceof String s && FALSE_FLAG) {
+                  System.out.println("string");
+                } else if (o instanceof Integer i) {
+                  System.out.println("integer");
+                } else if (o instanceof Double d) {
+                  System.out.println("double");
+                } else {
+                  System.out.println("default");
+                }
+              }
+
+              public void bar(Object o) {
+                if (o instanceof String s && !true) {
+                  System.out.println("string");
+                } else if (o instanceof Integer i) {
+                  System.out.println("integer");
+                } else if (o instanceof Double d) {
+                  System.out.println("double");
+                } else {
+                  System.out.println("default");
+                }
+              }
+            }
+            """)
+        .addOutputLines(
+            "Test.java",
+            """
+            class Test {
+              private static final boolean FALSE_FLAG = false;
+
+              public void foo(Object o) {
+                switch (o) {
+                  case String s when FALSE_FLAG -> System.out.println("string");
+                  case Integer i -> System.out.println("integer");
+                  case Double d -> System.out.println("double");
+                  default -> System.out.println("default");
+                }
+              }
+
+              public void bar(Object o) {
+                switch (o) {
+                  case String s when !true -> System.out.println("string");
+                  case Integer i -> System.out.println("integer");
+                  case Double d -> System.out.println("double");
+                  default -> System.out.println("default");
+                }
+              }
+            }
+            """)
+        // The output does not compile; see above.
+        .allowBreakingChanges()
+        .setArgs(ENABLE_MAIN, DISABLE_SAFE, MIN_CHAIN_LENGTH_3)
+        .setFixChooser(IfChainToSwitchTest::assertOneFixAndChoose)
+        .doTest();
+  }
+
+  @Test
+  public void ifChain_guardConstantTrueExpressionDominance_noError() {
+    // A guard that is a constant expression with value `true` makes the pattern unguarded,
+    // so it dominates a subsequent pattern of the same type.
+    // TODO(b/381096427): IfChainToSwitch only treats literal `true` guards as unguarded, so it
+    // emits a `switch` where `String s` dominates `String s2`. This should be expectUnchanged().
+    refactoringHelper
+        .addInputLines(
+            "Test.java",
+            """
+            class Test {
+              private static final boolean TRUE_FLAG = true;
+
+              public void foo(Object o) {
+                if (o instanceof String s && TRUE_FLAG) {
+                  System.out.println("first");
+                } else if (o instanceof String s2) {
+                  System.out.println("second");
+                } else if (o instanceof Integer i) {
+                  System.out.println("integer");
+                } else {
+                  System.out.println("default");
+                }
+              }
+
+              public void bar(Object o) {
+                if (o instanceof String s && !false) {
+                  System.out.println("first");
+                } else if (o instanceof String s2) {
+                  System.out.println("second");
+                } else if (o instanceof Integer i) {
+                  System.out.println("integer");
+                } else {
+                  System.out.println("default");
+                }
+              }
+            }
+            """)
+        .addOutputLines(
+            "Test.java",
+            """
+            class Test {
+              private static final boolean TRUE_FLAG = true;
+
+              public void foo(Object o) {
+                switch (o) {
+                  case String s when TRUE_FLAG -> System.out.println("first");
+                  case String s2 -> System.out.println("second");
+                  case Integer i -> System.out.println("integer");
+                  default -> System.out.println("default");
+                }
+              }
+
+              public void bar(Object o) {
+                switch (o) {
+                  case String s when !false -> System.out.println("first");
+                  case String s2 -> System.out.println("second");
+                  case Integer i -> System.out.println("integer");
+                  default -> System.out.println("default");
+                }
+              }
+            }
+            """)
+        // The output does not compile; see above.
+        .allowBreakingChanges()
+        .setArgs(ENABLE_MAIN, DISABLE_SAFE, MIN_CHAIN_LENGTH_3)
+        .setFixChooser(IfChainToSwitchTest::assertOneFixAndChoose)
+        .doTest();
+  }
+
+  @Test
+  public void ifChain_guardConstantTrueExpressionUnconditionalWithDefault_noError() {
+    // An unconditional pattern with a constant `true` guard conflicts with `default`.
+    // TODO(b/381096427): IfChainToSwitch only treats literal `true` guards as unguarded, so it
+    // emits a `switch` with both an unconditional pattern and `default`. This should be
+    // expectUnchanged().
+    refactoringHelper
+        .addInputLines(
+            "Test.java",
+            """
+            class Test {
+              private static final boolean TRUE_FLAG = true;
+
+              public void foo(Object o) {
+                if (o instanceof String s) {
+                  System.out.println("string");
+                } else if (o instanceof Integer i) {
+                  System.out.println("integer");
+                } else if (o instanceof Object obj && TRUE_FLAG) {
+                  System.out.println("object");
+                } else {
+                  System.out.println("default");
+                }
+              }
+            }
+            """)
+        .addOutputLines(
+            "Test.java",
+            """
+            class Test {
+              private static final boolean TRUE_FLAG = true;
+
+              public void foo(Object o) {
+                switch (o) {
+                  case String s -> System.out.println("string");
+                  case Integer i -> System.out.println("integer");
+                  case Object obj when TRUE_FLAG -> System.out.println("object");
+                  default -> System.out.println("default");
+                }
+              }
+            }
+            """)
+        // The output does not compile; see above.
+        .allowBreakingChanges()
+        .setArgs(ENABLE_MAIN, DISABLE_SAFE, MIN_CHAIN_LENGTH_3)
+        .setFixChooser(IfChainToSwitchTest::assertOneFixAndChoose)
+        .doTest();
+  }
+
+  @Test
+  public void ifChain_guardConstantTrueExpressionReorderable_error() {
+    // With reordering enabled, a more-specific pattern is moved before an unguarded supertype
+    // pattern with a constant `true` guard.
+    // TODO(b/381096427): IfChainToSwitch treats `when TRUE_FLAG` as guarded, so it leaves
+    // `CharSequence` ahead of `String`, where `CharSequence` dominates `String`. `case String s`
+    // should be reordered before `case CharSequence cs when TRUE_FLAG`.
+    refactoringHelper
+        .addInputLines(
+            "Test.java",
+            """
+            class Test {
+              private static final boolean TRUE_FLAG = true;
+
+              public void foo(Object o) {
+                if (o instanceof CharSequence cs && TRUE_FLAG) {
+                  System.out.println("charseq");
+                } else if (o instanceof String s) {
+                  System.out.println("string");
+                } else if (o instanceof Integer i) {
+                  System.out.println("integer");
+                } else {
+                  System.out.println("default");
+                }
+              }
+            }
+            """)
+        .addOutputLines(
+            "Test.java",
+            """
+            class Test {
+              private static final boolean TRUE_FLAG = true;
+
+              public void foo(Object o) {
+                switch (o) {
+                  case CharSequence cs when TRUE_FLAG -> System.out.println("charseq");
+                  case String s -> System.out.println("string");
+                  case Integer i -> System.out.println("integer");
+                  default -> System.out.println("default");
+                }
+              }
+            }
+            """)
+        // The output does not compile; see above.
+        .allowBreakingChanges()
+        .setArgs(ENABLE_MAIN, DISABLE_SAFE, MIN_CHAIN_LENGTH_3)
+        .setFixChooser(IfChainToSwitchTest::assertOneFixAndChoose)
+        .doTest();
+  }
+
+  @Test
   public void ifChain_guardEffectivelyFinal_noError() {
     // Local variables referenced in a guard must be effectively final.
     helper
@@ -2897,6 +3215,29 @@ public final class IfChainToSwitchTest {
                 System.out.println("yo");
                 if (suit instanceof String) {
                   System.out.println("It's a string!");
+                } else throw new AssertionError();
+              }
+            }
+            """)
+        .setArgs(ENABLE_MAIN, DISABLE_SAFE, MIN_CHAIN_LENGTH_3)
+        .doTest();
+  }
+
+  @Test
+  public void ifChain_lengthTwoWithMinChainLengthThree_noError() {
+    // A chain of length two is below the minimum chain length
+    helper
+        .addSourceLines(
+            "Test.java",
+            """
+            class Test {
+              public void foo(Suit s) {
+                Object suit = s;
+                System.out.println("hello");
+                if (suit instanceof String) {
+                  System.out.println("It's a string!");
+                } else if (suit instanceof Number) {
+                  System.out.println("It's a number!");
                 } else throw new AssertionError();
               }
             }
@@ -5081,6 +5422,50 @@ class Test {
   }
 
   @Test
+  public void ifChain_stringConstantOnObjectSubjectFirstBranch_noError() {
+    // Non-null constants are disallowed on Object switch expressions even on the first branch.
+    // TODO(b/381096427): IfChainToSwitch skips checking the switch subject type on the first
+    // branch, so it emits `case "a"` on an `Object` switch. This should be expectUnchanged().
+    refactoringHelper
+        .addInputLines(
+            "Test.java",
+            """
+            class Test {
+              public void foo(Object o) {
+                if (o == "a") {
+                  System.out.println("a");
+                } else if (o instanceof Integer i) {
+                  System.out.println("integer");
+                } else if (o instanceof Double d) {
+                  System.out.println("double");
+                } else {
+                  System.out.println("default");
+                }
+              }
+            }
+            """)
+        .addOutputLines(
+            "Test.java",
+            """
+            class Test {
+              public void foo(Object o) {
+                switch (o) {
+                  case "a" -> System.out.println("a");
+                  case Integer i -> System.out.println("integer");
+                  case Double d -> System.out.println("double");
+                  default -> System.out.println("default");
+                }
+              }
+            }
+            """)
+        // The output does not compile; see above.
+        .allowBreakingChanges()
+        .setArgs(ENABLE_MAIN, DISABLE_SAFE, MIN_CHAIN_LENGTH_3)
+        .setFixChooser(IfChainToSwitchTest::assertOneFixAndChoose)
+        .doTest();
+  }
+
+  @Test
   public void ifChain_instanceOfOrIntConstant_noCrash() {
     helper
         .addSourceLines(
@@ -5860,7 +6245,7 @@ class Test {
         .doTest();
   }
 
-  /** Substitute underscore for {@code unused} variables, if supported. */
+  /// Substitute underscore for `unused` variables, if supported.
   private static String maybeChangeToUnnamedVariable(String s) {
     if (Runtime.version().feature() >= 22) {
       return s.replace(" unused", " _");
@@ -6024,11 +6409,9 @@ class Test {
         .doTest();
   }
 
-  /**
-   * Asserts that there is exactly one suggested fix and returns it.
-   *
-   * <p>Similar to {@code FixChoosers.FIRST}, but also asserts that there is exactly one fix.
-   */
+  /// Asserts that there is exactly one suggested fix and returns it.
+  ///
+  /// Similar to `FixChoosers.FIRST`, but also asserts that there is exactly one fix.
   public static Fix assertOneFixAndChoose(List<Fix> fixes) {
     assertThat(fixes).hasSize(1);
     return fixes.get(0);

@@ -25,7 +25,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
-/** {@link UnnecessaryParentheses}Test */
+/// [UnnecessaryParentheses]Test
 @RunWith(JUnit4.class)
 public class UnnecessaryParenthesesTest {
   private final BugCheckerRefactoringTestHelper testHelper =
@@ -427,6 +427,47 @@ public class UnnecessaryParenthesesTest {
             """)
         .expectUnchanged()
         .setArgs("-processor", AutoValueProcessor.class.getName())
+        .doTest();
+  }
+
+  @Test
+  @SuppressWarnings("MisformattedTestData") // intentionally testing @Anno()
+  public void recordComponentAnnotation() {
+    testHelper
+        .addInputLines(
+            "Anno.java",
+            """
+            @interface Anno {
+              int value() default 0;
+            }
+            """)
+        .expectUnchanged()
+        .addInputLines(
+            "Test.java",
+            """
+            class Test {
+              record Implicit(@Anno() int x, @Anno((1)) int y) {}
+
+              record Compact(@Anno() int x, @Anno((1)) int y) {
+                Compact {
+                  int z = (x);
+                }
+              }
+            }
+            """)
+        .addOutputLines(
+            "Test.java",
+            """
+            class Test {
+              record Implicit(@Anno int x, @Anno(1) int y) {}
+
+              record Compact(@Anno int x, @Anno(1) int y) {
+                Compact {
+                  int z = x;
+                }
+              }
+            }
+            """)
         .doTest();
   }
 }

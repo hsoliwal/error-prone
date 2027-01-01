@@ -21,6 +21,7 @@ import static com.google.common.collect.Iterables.getOnlyElement;
 import static com.google.common.collect.Iterables.isEmpty;
 import static com.google.common.collect.Streams.concat;
 import static com.google.errorprone.VisitorState.memoize;
+import static com.google.errorprone.bugpatterns.NonInheritedEqualsTypes.CLASSES_WITH_NON_INHERITED_EQUALS;
 import static com.google.errorprone.matchers.ProtobufMatchers.DYNAMIC_MESSAGE;
 import static com.google.errorprone.matchers.ProtobufMatchers.MESSAGE;
 import static com.google.errorprone.matchers.ProtobufMatchers.MESSAGE_LITE;
@@ -33,6 +34,7 @@ import static com.google.errorprone.util.ASTHelpers.isSubtype;
 
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Streams;
+import com.google.errorprone.ClassName;
 import com.google.errorprone.ErrorProneFlags;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.suppliers.Supplier;
@@ -55,24 +57,25 @@ import javax.lang.model.element.Element;
 import javax.lang.model.type.TypeKind;
 import org.jspecify.annotations.Nullable;
 
-/**
- * Methods to answer the question: are these two types "compatible" with each other, in the context
- * of an equality check?
- *
- * <p>That is, based on the types alone, is it possible for them to be equal. In general this
- * requires a common superclass that overrides {@link Object#equals(Object)}, but there are
- * complexities and special-cases.
- */
+/// Methods to answer the question: are these two types "compatible" with each other, in the context
+/// of an equality check?
+///
+/// That is, based on the types alone, is it possible for them to be equal. In general this requires
+/// a common superclass that overrides [Object#equals(Object)], but there are complexities and
+/// special-cases.
 public final class TypeCompatibility {
   private static final String WITHOUT_EQUALS_REASON =
       ". Though these types are the same, the type doesn't implement equals.";
   private final boolean treatBuildersAsIncomparable;
+  private final boolean treatSetAndListMultimapsAsIncomparable;
   private final Supplier<ImmutableSet<Name>> classesWithNonInheritedEquals;
 
   @Inject
   TypeCompatibility(ErrorProneFlags flags) {
     this.treatBuildersAsIncomparable =
         flags.getBoolean("TypeCompatibility:TreatBuildersAsIncomparable").orElse(true);
+    this.treatSetAndListMultimapsAsIncomparable =
+        flags.getBoolean("TypeCompatibility:TreatSetAndListMultimapsAsIncomparable").orElse(true);
     var extraTypes = flags.getSetOrEmpty("TypeCompatibility:ClassesWithNonInheritedEquals");
     this.classesWithNonInheritedEquals =
         memoize(state ->
@@ -103,6 +106,11 @@ public final class TypeCompatibility {
     Types types = state.getTypes();
     Type leftUpperBound = getUpperBound(leftType, types);
     Type rightUpperBound = getUpperBound(rightType, types);
+    // Avoid false positives and CompletionFailures when a type (or its upper bound) is missing
+    // from the classpath.
+    if (leftUpperBound.getKind() == TypeKind.ERROR || rightUpperBound.getKind() == TypeKind.ERROR) {
+      return TypeCompatibilityReport.compatible();
+    }
     if (types.isSameType(leftUpperBound, rightUpperBound)) {
       // As a special case, consider Builder classes without an equals implementation to not be
       // comparable to themselves. It would be reasonable to mistake Builders as having value
@@ -174,6 +182,7 @@ public final class TypeCompatibility {
     // compatible, but due to the way that certain classes' equals methods are constructed, they
     // deceive the normal processing into thinking they're compatible, but they are not.
     return areTypesIncompatibleCollections(leftType, rightType, commonSupertype, state)
+            || areIncompatibleMultimaps(erasedLeftType, erasedRightType, state)
             || areIncompatibleProtoTypes(erasedLeftType, erasedRightType, commonSupertype, state)
         ? TypeCompatibilityReport.incompatible(leftType, rightType)
         : TypeCompatibilityReport.compatible();
@@ -199,11 +208,9 @@ public final class TypeCompatibility {
         .anyMatch(method -> rightClass.isSubClass(method.enclClass(), types));
   }
 
-  /**
-   * Returns {@code true} if the given {@code equals} method represents an implementation of {@code
-   * equals(Object)} that is not on {@link Object}, {@link Enum}, {@link Record}, or other types
-   * whose {@code equals} declaration does not define cross-subtype value equality.
-   */
+  /// Returns `true` if the given `equals` method represents an implementation of `equals(Object)`
+  /// that is not on [Object], [Enum], [Record], or other types whose `equals` declaration does not
+  /// define cross-subtype value equality.
   private boolean customEqualsMethod(MethodSymbol methodSymbol, VisitorState state) {
     ClassSymbol owningClass = methodSymbol.enclClass();
     return !methodSymbol.isStatic()
@@ -220,14 +227,12 @@ public final class TypeCompatibility {
         && !classesWithNonInheritedEquals.get(state).contains(owningClass.getQualifiedName());
   }
 
-  /**
-   * Detects the situation where two distinct subtypes of Collection (e.g.: List or Set) are
-   * compared.
-   *
-   * <p>Since they share a common interface with an equals() declaration ({@code Collection<T>}),
-   * normal processing will consider them compatible with each other, but each subtype of Collection
-   * overrides equals() in such a way as to be incompatible with each other.
-   */
+  /// Detects the situation where two distinct subtypes of Collection (e.g.: List or Set) are
+  /// compared.
+  ///
+  /// Since they share a common interface with an equals() declaration (`Collection<T>`), normal
+  /// processing will consider them compatible with each other, but each subtype of Collection
+  /// overrides equals() in such a way as to be incompatible with each other.
   private static boolean areTypesIncompatibleCollections(
       Type leftType, Type rightType, Type nearestCommonSupertype, VisitorState state) {
     // We want to disallow equality between these collection sub-interfaces, but *do* want to
@@ -236,6 +241,18 @@ public final class TypeCompatibility {
     return isSameType(nearestCommonSupertype, collectionType, state)
         && !isSameType(leftType, collectionType, state)
         && !isSameType(rightType, collectionType, state);
+  }
+
+  /// Detects comparisons between a `SetMultimap` and a `ListMultimap`.
+  ///
+  /// Per `Multimap.equals`, a `SetMultimap` and a `ListMultimap` can be equal only if both are
+  /// empty, so comparing them for equality is almost always a bug.
+  private boolean areIncompatibleMultimaps(Type leftType, Type rightType, VisitorState state) {
+    if (!treatSetAndListMultimapsAsIncomparable) {
+      return false;
+    }
+    return (isSubtype(leftType, SET_MULTIMAP, state) && isSubtype(rightType, LIST_MULTIMAP, state))
+        || (isSubtype(leftType, LIST_MULTIMAP, state) && isSubtype(rightType, SET_MULTIMAP, state));
   }
 
   private boolean areIncompatibleProtoTypes(
@@ -310,16 +327,13 @@ public final class TypeCompatibility {
     return String.join(".", parts);
   }
 
-  /**
-   * Given a {@code leftType} and {@code rightType} (of the shared supertype {@code superType}),
-   * compare the generic types of those two types (as projected against the {@code superType})
-   * against each other.
-   *
-   * <p>If there are no generic types, or the generic types are compatible with each other, returns
-   * a {@link TypeCompatibilityReport#isCompatible} report. Otherwise, returns a compatibility
-   * report showing that a specific generic type in the projection of {@code leftType} is
-   * incompatible with the specific generic type in the projection of {@code rightType}.
-   */
+  /// Given a `leftType` and `rightType` (of the shared supertype `superType`), compare the generic
+  /// types of those two types (as projected against the `superType`) against each other.
+  ///
+  /// If there are no generic types, or the generic types are compatible with each other, returns a
+  /// [TypeCompatibilityReport#isCompatible] report. Otherwise, returns a compatibility report
+  /// showing that a specific generic type in the projection of `leftType` is incompatible with the
+  /// specific generic type in the projection of `rightType`.
   private TypeCompatibilityReport checkForGenericsMismatch(
       Type leftType,
       Type rightType,
@@ -370,11 +384,9 @@ public final class TypeCompatibility {
         state.getTypes().isSameType(t1, t2) ? 0 : t1.toString().compareTo(t2.toString()));
   }
 
-  /**
-   * The result of a {@link TypeCompatibility#compatibilityOfTypes} call.
-   *
-   * <p>If {@link #isCompatible} is {@code true}, the other fields are {@code null}.
-   */
+  /// The result of a [TypeCompatibility#compatibilityOfTypes] call.
+  ///
+  /// If [#isCompatible] is `true`, the other fields are `null`.
   public record TypeCompatibilityReport(
       boolean isCompatible, @Nullable Type lhs, @Nullable Type rhs, @Nullable String extraReason) {
     private static final TypeCompatibilityReport COMPATIBLE =
@@ -400,33 +412,9 @@ public final class TypeCompatibility {
 
   private static final Supplier<Type> JAVA_UTIL_COLLECTION = typeFromString("java.util.Collection");
 
-  private static final ImmutableSet<String> CLASSES_WITH_NON_INHERITED_EQUALS =
-      ImmutableSet.of(
-          "com.google.common.base.Converter",
-          "com.google.common.base.Equivalence",
-          "com.google.common.base.Function",
-          "com.google.common.base.Predicate",
-          "com.google.common.base.Supplier",
-          "com.google.common.flags.Flag",
-          "com.google.common.flogger.MetadataKey",
-          "com.google.common.reflect.AbstractInvocationHandler",
-          "com.sun.tools.javac.code.Type",
-          "java.awt.RenderingHints.Key",
-          "java.lang.ProcessHandle",
-          "java.net.InetAddress",
-          "java.nio.file.Path",
-          "java.security.BasicPermission",
-          "java.security.Permission",
-          "java.security.Principal",
-          "java.text.AttributedCharacterIterator.Attribute",
-          "java.text.Collator",
-          "java.text.DateFormat",
-          "java.text.NumberFormat",
-          "java.time.Clock",
-          "java.time.chrono.ChronoLocalDate",
-          "java.time.chrono.ChronoLocalDateTime",
-          "java.time.chrono.ChronoPeriod",
-          "java.time.chrono.ChronoZonedDateTime",
-          "java.util.Collection",
-          "java.util.Comparator");
+  private static final ClassName LIST_MULTIMAP =
+      ClassName.of("com.google.common.collect.ListMultimap");
+
+  private static final ClassName SET_MULTIMAP =
+      ClassName.of("com.google.common.collect.SetMultimap");
 }

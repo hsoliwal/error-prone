@@ -16,19 +16,31 @@
 
 package com.google.errorprone.bugpatterns;
 
+import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.TruthJUnit.assume;
+import static com.sun.tools.javac.main.Main.Result.OK;
+import static java.nio.file.Files.delete;
+import static java.nio.file.Files.writeString;
 
+import com.google.common.collect.ImmutableMap;
 import com.google.errorprone.CompilationTestHelper;
+import com.sun.tools.javac.api.JavacTool;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Map;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
-/**
- * @author avenet@google.com (Arnaud J. Venet)
- */
+/// @author avenet@google.com (Arnaud J. Venet)
 @RunWith(JUnit4.class)
 public class EqualsIncompatibleTypeTest {
+  @Rule public final TemporaryFolder tempFolder = new TemporaryFolder();
+
   private final CompilationTestHelper compilationHelper =
       CompilationTestHelper.newInstance(EqualsIncompatibleType.class, getClass());
 
@@ -1287,5 +1299,209 @@ public class Test {
             }
             """)
         .doTest();
+  }
+
+  @Test
+  public void missingInterfaceOnClasspath() throws Exception {
+    var classesDir =
+        compileWithMissingClass(
+            "MissingInterface.class",
+            ImmutableMap.of(
+                "MissingInterface.java",
+                "public interface MissingInterface {}",
+                "ImplOfMissingInterface.java",
+                "public final class ImplOfMissingInterface implements MissingInterface {}",
+                "MissingInterfaceList.java",
+                """
+                import java.util.AbstractList;
+
+                public abstract class MissingInterfaceList
+                    extends AbstractList<MissingInterface> {}
+                """));
+
+    compilationHelper
+        .setArgs("-cp", classesDir.toString())
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import java.util.Objects;
+
+            class Test {
+              void test(MissingInterfaceList missingList, List<ImplOfMissingInterface> list) {
+                var unused1 = Objects.equals(missingList, list);
+                var unused2 = Objects.equals(list, missingList);
+                var unused3 = list.equals(missingList);
+                var unused4 = missingList.equals(list);
+                // BUG: Diagnostic contains: incompatible types
+                var unused5 = Objects.equals(missingList, "not a list");
+              }
+            }
+            """)
+        .expectResult(OK)
+        .doTest();
+  }
+
+  @Test
+  public void missingWildcardBoundInterfaceOnClasspath() throws Exception {
+    var classesDir =
+        compileWithMissingClass(
+            "MissingInterface.class",
+            ImmutableMap.of(
+                "MissingInterface.java",
+                "public interface MissingInterface {}",
+                "ImplOfMissingInterface.java",
+                "public final class ImplOfMissingInterface implements MissingInterface {}",
+                "MissingWildcardHolder.java",
+                """
+                import java.util.List;
+
+                public interface MissingWildcardHolder {
+                  List<? extends MissingInterface> getList();
+                }
+                """));
+
+    compilationHelper
+        .setArgs("-cp", classesDir.toString())
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import java.util.Objects;
+
+            class Test {
+              void test(MissingWildcardHolder holder, List<ImplOfMissingInterface> list) {
+                var unused1 = Objects.equals(holder.getList(), list);
+                var unused2 = Objects.equals(list, holder.getList());
+                // BUG: Diagnostic contains: incompatible types
+                var unused3 = Objects.equals(holder.getList(), "not a list");
+              }
+            }
+            """)
+        .expectResult(OK)
+        .doTest();
+  }
+
+  @Test
+  public void setMultimapAndListMultimapIncompatible() {
+    compilationHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.google.common.collect.ArrayListMultimap;
+            import com.google.common.collect.HashMultimap;
+            import com.google.common.collect.ImmutableListMultimap;
+            import com.google.common.collect.ImmutableMultimap;
+            import com.google.common.collect.ImmutableSetMultimap;
+            import com.google.common.collect.LinkedListMultimap;
+            import com.google.common.collect.ListMultimap;
+            import com.google.common.collect.Multimap;
+            import com.google.common.collect.SetMultimap;
+            import com.google.common.collect.SortedSetMultimap;
+            import java.util.List;
+
+            class Test {
+              <T extends SetMultimap<String, Integer>> void test(
+                  SetMultimap<String, Integer> setMultimap,
+                  SortedSetMultimap<String, Integer> sortedSetMultimap,
+                  ListMultimap<String, Integer> listMultimap,
+                  ImmutableSetMultimap<String, Integer> immutableSetMultimap,
+                  ImmutableListMultimap<String, Integer> immutableListMultimap,
+                  HashMultimap<String, Integer> hashMultimap,
+                  ArrayListMultimap<String, Integer> arrayListMultimap,
+                  LinkedListMultimap<String, Integer> linkedListMultimap,
+                  Multimap<String, Integer> multimap,
+                  ImmutableMultimap<String, Integer> immutableMultimap,
+                  List<SetMultimap<String, Integer>> listOfSetMultimaps,
+                  List<ListMultimap<String, Integer>> listOfListMultimaps,
+                  T typeVarSetMultimap) {
+                // BUG: Diagnostic contains: incompatible types
+                setMultimap.equals(listMultimap);
+                // BUG: Diagnostic contains: incompatible types
+                listMultimap.equals(setMultimap);
+                // BUG: Diagnostic contains: incompatible types
+                sortedSetMultimap.equals(listMultimap);
+                // BUG: Diagnostic contains: incompatible types
+                immutableSetMultimap.equals(immutableListMultimap);
+                // BUG: Diagnostic contains: incompatible types
+                hashMultimap.equals(arrayListMultimap);
+                // BUG: Diagnostic contains: incompatible types
+                hashMultimap.equals(linkedListMultimap);
+                // BUG: Diagnostic contains: incompatible types
+                setMultimap.equals(arrayListMultimap);
+                // BUG: Diagnostic contains: incompatible types
+                hashMultimap.equals(listMultimap);
+                // BUG: Diagnostic contains: incompatible types
+                listOfSetMultimaps.equals(listOfListMultimaps);
+                // BUG: Diagnostic contains: incompatible types
+                typeVarSetMultimap.equals(listMultimap);
+
+                // Compatible multimap comparisons
+                setMultimap.equals(sortedSetMultimap);
+                hashMultimap.equals(immutableSetMultimap);
+                listMultimap.equals(arrayListMultimap);
+                arrayListMultimap.equals(immutableListMultimap);
+                multimap.equals(setMultimap);
+                multimap.equals(listMultimap);
+                immutableMultimap.equals(immutableSetMultimap);
+                immutableMultimap.equals(immutableListMultimap);
+                immutableMultimap.equals(hashMultimap);
+                immutableMultimap.equals(arrayListMultimap);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void setMultimapAndListMultimapFlagDisabled() {
+    compilationHelper
+        .setArgs("-XepOpt:TypeCompatibility:TreatSetAndListMultimapsAsIncomparable=false")
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.google.common.collect.ArrayListMultimap;
+            import com.google.common.collect.HashMultimap;
+            import com.google.common.collect.ImmutableListMultimap;
+            import com.google.common.collect.ImmutableSetMultimap;
+            import com.google.common.collect.ListMultimap;
+            import com.google.common.collect.SetMultimap;
+
+            class Test {
+              void test(
+                  SetMultimap<String, Integer> setMultimap,
+                  ListMultimap<String, Integer> listMultimap,
+                  ImmutableSetMultimap<String, Integer> immutableSetMultimap,
+                  ImmutableListMultimap<String, Integer> immutableListMultimap,
+                  HashMultimap<String, Integer> hashMultimap,
+                  ArrayListMultimap<String, Integer> arrayListMultimap) {
+                setMultimap.equals(listMultimap);
+                listMultimap.equals(setMultimap);
+                immutableSetMultimap.equals(immutableListMultimap);
+                hashMultimap.equals(arrayListMultimap);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  private Path compileWithMissingClass(
+      String classFileToDelete, Map<String, String> sourcesByFileName) throws IOException {
+    var srcDir = tempFolder.newFolder("src").toPath();
+    var classesDir = tempFolder.newFolder("classes").toPath();
+    var args = new ArrayList<String>();
+    args.add("-d");
+    args.add(classesDir.toString());
+    for (var entry : sourcesByFileName.entrySet()) {
+      var sourceFile = srcDir.resolve(entry.getKey());
+      writeString(sourceFile, entry.getValue());
+      args.add(sourceFile.toString());
+    }
+    assertThat(
+            JavacTool.create()
+                .run(/* in= */ null, /* out= */ null, /* err= */ null, args.toArray(String[]::new)))
+        .isEqualTo(0);
+    delete(classesDir.resolve(classFileToDelete));
+    return classesDir;
   }
 }

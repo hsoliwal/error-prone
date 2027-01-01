@@ -25,7 +25,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
-/** Tests for {@link Api}. */
+/// Tests for [Api].
 @RunWith(JUnit4.class)
 public final class ApiTest {
 
@@ -171,5 +171,30 @@ public final class ApiTest {
     assertThat(api.parameterTypes()).isEmpty();
     assertThat(api.isConstructor()).isFalse();
     assertThat(api.toString()).isEqualTo(string);
+  }
+
+  @Test
+  public void parseMethodName_valid() {
+    assertThat(Api.parseMethodName("java.util.List#add(java.lang.Object)")).isEqualTo("add");
+    assertThat(Api.parseMethodName("java.util.List#clear()")).isEqualTo("clear");
+    assertThat(Api.parseMethodName("java.net.URI#<init>(java.lang.String)")).isEqualTo("<init>");
+  }
+
+  @Test
+  public void parseMethodName_invalid() {
+    for (String badApi :
+        ImmutableSet.of(
+            "",
+            "#()",
+            "#foo()",
+            "java.lang.String",
+            "java.lang.String#()",
+            "java.lang.String#foo",
+            "java.lang.String#foo(")) {
+      assertThrows(
+          "Api.parseMethodName(\"" + badApi + "\")",
+          IllegalArgumentException.class,
+          () -> Api.parseMethodName(badApi));
+    }
   }
 }

@@ -16,6 +16,8 @@
 
 package com.google.errorprone.bugpatterns.collectionincompatibletype;
 
+import static com.google.common.collect.ImmutableSet.toImmutableSet;
+
 import com.google.common.collect.ImmutableList;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.collectionincompatibletype.AbstractCollectionIncompatibleTypeMatcher.MatchResult;
@@ -24,23 +26,10 @@ import com.google.errorprone.matchers.Matchers;
 import com.sun.source.tree.ExpressionTree;
 import org.jspecify.annotations.Nullable;
 
-/** Matchers for methods which express containment, like {@link java.util.Collection#contains}. */
+/// Matchers for methods which express containment, like [java.util.Collection#contains].
 public final class ContainmentMatchers {
 
-  /**
-   * The least-common ancestor of all of the types of {@link #DIRECT_MATCHERS} and {@link
-   * #TYPE_ARG_MATCHERS}.
-   */
-  private static final Matcher<ExpressionTree> FIRST_ORDER_MATCHER =
-      Matchers.anyMethod()
-          .onDescendantOfAny(
-              "java.util.Collection",
-              "java.util.Dictionary",
-              "java.util.Map",
-              "java.util.Collections",
-              "com.google.common.collect.Sets");
-
-  /** The "normal" case of extracting the type of a method argument */
+  /// The "normal" case of extracting the type of a method argument
   private static final ImmutableList<MethodArgMatcher> DIRECT_MATCHERS =
       ImmutableList.of(
           // "Normal" cases, e.g. Collection#remove(Object)
@@ -66,10 +55,8 @@ public final class ContainmentMatchers {
           new MethodArgMatcher("java.util.Vector", 0, 0, "lastIndexOf", "java.lang.Object", "int"),
           new MethodArgMatcher("java.util.Vector", 0, 0, "removeElement", "java.lang.Object"));
 
-  /**
-   * Cases where we need to extract the type argument from a method argument, e.g.
-   * Collection#containsAll(Collection<?>)
-   */
+  /// Cases where we need to extract the type argument from a method argument, e.g.
+  /// `Collection#containsAll(Collection<?>)`
   private static final ImmutableList<TypeArgOfMethodArgMatcher> TYPE_ARG_MATCHERS =
       ImmutableList.of(
           // Make sure to keep that the type or one of its supertype should be present in
@@ -110,6 +97,22 @@ public final class ContainmentMatchers {
           .addAll(TYPE_ARG_MATCHERS)
           .addAll(STATIC_MATCHERS)
           .build();
+
+  /// The least-common ancestor of all of the types of [#DIRECT_MATCHERS] and [#TYPE_ARG_MATCHERS],
+  /// restricted to the method names matched by [#ALL_MATCHERS] so non-matching calls short-circuit
+  /// before subtype checks.
+  private static final Matcher<ExpressionTree> FIRST_ORDER_MATCHER =
+      Matchers.anyMethod()
+          .onDescendantOfAny(
+              "java.util.Collection",
+              "java.util.Dictionary",
+              "java.util.Map",
+              "java.util.Collections",
+              "com.google.common.collect.Sets")
+          .namedAnyOf(
+              ALL_MATCHERS.stream()
+                  .map(AbstractCollectionIncompatibleTypeMatcher::methodName)
+                  .collect(toImmutableSet()));
 
   public static @Nullable MatchResult firstNonNullMatchResult(
       ExpressionTree tree, VisitorState state) {

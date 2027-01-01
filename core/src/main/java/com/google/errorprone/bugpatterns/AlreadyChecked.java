@@ -22,7 +22,6 @@ import static com.google.errorprone.bugpatterns.threadsafety.ConstantExpressions
 import static com.google.errorprone.bugpatterns.threadsafety.ConstantExpressions.mayImply;
 import static com.google.errorprone.matchers.Description.NO_MATCH;
 import static com.google.errorprone.util.ASTHelpers.getType;
-import static com.google.errorprone.util.ASTHelpers.isSameType;
 import static java.lang.String.format;
 
 import com.google.common.collect.HashMultiset;
@@ -49,6 +48,8 @@ import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.ThrowTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
+import com.sun.tools.javac.code.Type;
+import com.sun.tools.javac.code.TypeTag;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -56,7 +57,7 @@ import java.util.List;
 import javax.inject.Inject;
 import org.jspecify.annotations.Nullable;
 
-/** Bugpattern to find conditions which are checked more than once. */
+/// Bugpattern to find conditions which are checked more than once.
 @BugPattern(severity = WARNING, summary = "This condition has already been checked.")
 public final class AlreadyChecked extends BugChecker implements CompilationUnitTreeMatcher {
 
@@ -74,7 +75,7 @@ public final class AlreadyChecked extends BugChecker implements CompilationUnitT
     return NO_MATCH;
   }
 
-  /** Scans a compilation unit, keeping track of which things are known to be true and false. */
+  /// Scans a compilation unit, keeping track of which things are known to be true and false.
   private final class IfScanner extends SuppressibleTreePathScanner<Void, Void> {
     private final Deque<TreePath> enclosingMethod = new ArrayDeque<>();
     private final Deque<List<Condition>> conditionsInMethod = new ArrayDeque<>();
@@ -204,8 +205,15 @@ public final class AlreadyChecked extends BugChecker implements CompilationUnitT
           || getCurrentPath().getLeaf() instanceof NewClassTree) {
         return super.scan(tree, null);
       }
-      if (!(tree instanceof ExpressionTree expressionTree)
-          || !isSameType(getType(tree), state.getSymtab().booleanType, state)) {
+      if (!(tree instanceof ExpressionTree expressionTree)) {
+        return super.scan(tree, null);
+      }
+      // Check TypeTag.BOOLEAN instead of isSameType: on JDK 21/22 (before JDK-8332725), javac
+      // leaves an erroneous node with TypeTag.UNKNOWN for `var` binding patterns, causing
+      // Types.isSameType to throw AssertionError.
+      // See https://github.com/google/error-prone/issues/6506.
+      Type type = getType(expressionTree);
+      if (type == null || !type.hasTag(TypeTag.BOOLEAN)) {
         return super.scan(tree, null);
       }
 
@@ -261,7 +269,7 @@ public final class AlreadyChecked extends BugChecker implements CompilationUnitT
     }
   }
 
-  /** A condition whose {@link Truthiness} is computed lazily when needed in its scope. */
+  /// A condition whose [Truthiness] is computed lazily when needed in its scope.
   private static final class Condition {
     final ExpressionTree tree;
     final boolean not;

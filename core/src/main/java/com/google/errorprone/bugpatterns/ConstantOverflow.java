@@ -50,7 +50,7 @@ import com.sun.tools.javac.code.Type;
 import javax.lang.model.type.TypeKind;
 import org.jspecify.annotations.Nullable;
 
-/** A {@link BugChecker}; see the associated {@link BugPattern} annotation for details. */
+/// A [BugChecker]; see the associated [BugPattern] annotation for details.
 @BugPattern(summary = "Compile-time constant expression overflows", severity = ERROR)
 public class ConstantOverflow extends BugChecker implements BinaryTreeMatcher {
 
@@ -77,9 +77,7 @@ public class ConstantOverflow extends BugChecker implements BinaryTreeMatcher {
     }
   }
 
-  /**
-   * If the left operand of an int binary expression is an int literal, suggest making it a long.
-   */
+  /// If the left operand of an int binary expression is an int literal, suggest making it a long.
   private static @Nullable Fix longFix(ExpressionTree expr, VisitorState state) {
     BinaryTree binExpr = null;
     while (expr instanceof BinaryTree) {
@@ -104,7 +102,7 @@ public class ConstantOverflow extends BugChecker implements BinaryTreeMatcher {
     return fix.build();
   }
 
-  /** A compile-time constant expression evaluator that checks for overflow. */
+  /// A compile-time constant expression evaluator that checks for overflow.
   private static final SimpleTreeVisitor<Number, Void> CONSTANT_VISITOR =
       new SimpleTreeVisitor<Number, Void>() {
 
@@ -217,8 +215,8 @@ public class ConstantOverflow extends BugChecker implements BinaryTreeMatcher {
   static @Nullable Long binop(Kind kind, long lhs, long rhs) {
     return switch (kind) {
       case MULTIPLY -> LongMath.checkedMultiply(lhs, rhs);
-      case DIVIDE -> lhs / rhs;
-      case REMAINDER -> lhs % rhs;
+      case DIVIDE -> rhs == 0 ? null : lhs / rhs;
+      case REMAINDER -> rhs == 0 ? null : lhs % rhs;
       case PLUS -> LongMath.checkedAdd(lhs, rhs);
       case MINUS -> LongMath.checkedSubtract(lhs, rhs);
       case LEFT_SHIFT -> lhs << rhs;
@@ -234,8 +232,8 @@ public class ConstantOverflow extends BugChecker implements BinaryTreeMatcher {
   static @Nullable Integer binop(Kind kind, int lhs, int rhs) {
     return switch (kind) {
       case MULTIPLY -> IntMath.checkedMultiply(lhs, rhs);
-      case DIVIDE -> lhs / rhs;
-      case REMAINDER -> lhs % rhs;
+      case DIVIDE -> rhs == 0 ? null : lhs / rhs;
+      case REMAINDER -> rhs == 0 ? null : lhs % rhs;
       case PLUS -> IntMath.checkedAdd(lhs, rhs);
       case MINUS -> IntMath.checkedSubtract(lhs, rhs);
       case LEFT_SHIFT -> lhs << rhs;

@@ -28,6 +28,7 @@ import static com.google.errorprone.util.ASTHelpers.enclosingClass;
 import static com.google.errorprone.util.ASTHelpers.getStartPosition;
 import static com.google.errorprone.util.ASTHelpers.getSymbol;
 import static com.google.errorprone.util.ASTHelpers.getType;
+import static com.google.errorprone.util.ASTHelpers.isRecord;
 import static javax.lang.model.element.ElementKind.FIELD;
 import static javax.lang.model.element.Modifier.FINAL;
 import static javax.lang.model.element.Modifier.STATIC;
@@ -66,7 +67,7 @@ import javax.inject.Inject;
 import javax.lang.model.element.NestingKind;
 import org.safere.Pattern;
 
-/** Finds fields which can be safely made static. */
+/// Finds fields which can be safely made static.
 @BugPattern(
     summary =
         "A final field initialized at compile-time with an instance of an immutable type can be"
@@ -97,7 +98,7 @@ public final class FieldCanBeStatic extends BugChecker implements VariableTreeMa
         || !tree.getModifiers().getFlags().contains(FINAL)
         || symbol.isStatic()
         || !symbol.getKind().equals(FIELD)
-        || (symbol.flags() & RECORD_FLAG) == RECORD_FLAG) {
+        || isRecord(symbol)) {
       return NO_MATCH;
     }
     ClassSymbol enclClass = enclosingClass(symbol);
@@ -128,12 +129,8 @@ public final class FieldCanBeStatic extends BugChecker implements VariableTreeMa
     return describeMatch(tree, fix);
   }
 
-  private static final long RECORD_FLAG = 1L << 61;
-
-  /**
-   * Renames the variable, clobbering any qualifying (like {@code this.}). This is a tad unsafe, but
-   * we need to somehow remove any qualification with an instance.
-   */
+  /// Renames the variable, clobbering any qualifying (like `this.`). This is a tad unsafe, but we
+  /// need to somehow remove any qualification with an instance.
   private SuggestedFix renameVariable(VariableTree variableTree, VisitorState state) {
     String name = variableTree.getName().toString();
     if (!LOWER_CAMEL_PATTERN.matcher(name).matches()) {
@@ -172,10 +169,8 @@ public final class FieldCanBeStatic extends BugChecker implements VariableTreeMa
 
   private static final Pattern LOWER_CAMEL_PATTERN = Pattern.compile("[a-z][a-zA-Z0-9]+");
 
-  /**
-   * Tries to establish whether an expression is pure. For example, literals and invocations of
-   * known-pure functions are pure.
-   */
+  /// Tries to establish whether an expression is pure. For example, literals and invocations of
+  /// known-pure functions are pure.
   private boolean isPure(ExpressionTree initializer, VisitorState state) {
     return constantExpressions
         .constantExpression(initializer, state)
