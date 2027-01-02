@@ -39,7 +39,8 @@ public final class NeedlemanWunschEditDistance {
   /// of adjacent insertions/deletions an up-front cost plus an incremental cost per insert/delete
   /// operation. The idea is that Christopher -> Chris should be less than 6 times as expensive as
   /// Christopher -> Christophe. The calculation takes time proportional to the product of the
-  /// input lengths and space proportional to `target.length()`.
+  /// input lengths. The rolling rows use space proportional to the shorter length. Ignoring case
+  /// can also require copies of both inputs.
   ///
   /// @param source source string.
   /// @param target target string
@@ -71,6 +72,13 @@ public final class NeedlemanWunschEditDistance {
     if (!caseSensitive) {
       source = Ascii.toLowerCase(source);
       target = Ascii.toLowerCase(target);
+    }
+
+    // Insertion and deletion costs are identical. Use the shorter input for the columns.
+    if (source.length() < target.length()) {
+      String swap = source;
+      source = target;
+      target = swap;
     }
 
     int sourceLength = source.length();
