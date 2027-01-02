@@ -27,6 +27,29 @@ import org.junit.runners.JUnit4;
 public class NeedlemanWunschEditDistanceTest {
 
   @Test
+  public void oppositeGapsCanReplaceAnExpensiveSubstitution() {
+    // Delete b and insert d for two gap openings and two characters.
+    assertThat(NeedlemanWunschEditDistance.getEditDistance("abc", "adc", true, 9, 1, 1))
+        .isEqualTo(4);
+    assertThat(NeedlemanWunschEditDistance.getNormalizedEditDistance("abc", "adc", true, 9, 1, 1))
+        .isEqualTo(0.5);
+  }
+
+  @Test
+  public void oppositeGapsChargeEachOpeningOnce() {
+    assertThat(NeedlemanWunschEditDistance.getEditDistance("abbc", "addc", true, 9, 1, 1))
+        .isEqualTo(6);
+  }
+
+  @Test
+  public void normalizesFreeEditsToZero() {
+    assertThat(NeedlemanWunschEditDistance.getNormalizedEditDistance("a", "b", true, 0, 1, 1))
+        .isEqualTo(0.0);
+    assertThat(NeedlemanWunschEditDistance.getNormalizedEditDistance("", "a", true, 1, 0, 0))
+        .isEqualTo(0.0);
+  }
+
+  @Test
   public void needlemanWunschEditDistance_returnsZero_withIdenticalNames() {
     String identifier = "foo";
 

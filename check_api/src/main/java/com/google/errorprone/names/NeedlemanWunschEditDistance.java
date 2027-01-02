@@ -128,16 +128,18 @@ public final class NeedlemanWunschEditDistance {
         mMatrix[i][j] =
             cost + Ints.min(mMatrix[i - 1][j - 1], iMatrix[i - 1][j - 1], dMatrix[i - 1][j - 1]);
 
+        // A new gap can follow a match or a gap in the other direction. Deleting and then
+        // inserting can cost less than a substitution, even between two matching characters.
         // Cost of an edit script ending in a deletion.
         dMatrix[i][j] =
             Math.min(
-                mMatrix[i - 1][j] + openGapCost + continueGapCost,
+                Math.min(mMatrix[i - 1][j], iMatrix[i - 1][j]) + openGapCost + continueGapCost,
                 dMatrix[i - 1][j] + continueGapCost);
 
         // Cost of an edit script ending in an insertion.
         iMatrix[i][j] =
             Math.min(
-                mMatrix[i][j - 1] + openGapCost + continueGapCost,
+                Math.min(mMatrix[i][j - 1], dMatrix[i][j - 1]) + openGapCost + continueGapCost,
                 iMatrix[i][j - 1] + continueGapCost);
       }
     }
@@ -174,7 +176,8 @@ public final class NeedlemanWunschEditDistance {
   }
 
   /// Returns a normalized edit distance between 0 and 1. This is useful if you are comparing or
-  /// aggregating distances of different pairs of strings
+  /// aggregating distances of different pairs of strings. A zero-cost edit has normalized distance
+  /// zero, even if the worst-case cost is zero.
   public static double getNormalizedEditDistance(
       String source,
       String target,
@@ -183,15 +186,14 @@ public final class NeedlemanWunschEditDistance {
       int openGapCost,
       int continueGapCost) {
 
-    if (source.isEmpty() && target.isEmpty()) {
+    int distance =
+        getEditDistance(source, target, caseSensitive, changeCost, openGapCost, continueGapCost);
+    if (distance == 0) {
       return 0.0;
     }
-
-    return (double)
-            getEditDistance(source, target, caseSensitive, changeCost, openGapCost, continueGapCost)
-        / (double)
-            getWorstCaseEditDistance(
-                source.length(), target.length(), changeCost, openGapCost, continueGapCost);
+    return (double) distance
+        / getWorstCaseEditDistance(
+            source.length(), target.length(), changeCost, openGapCost, continueGapCost);
   }
 
   /// Return the cost of a script consisting of a contiguous sequence of insertions or a contiguous
