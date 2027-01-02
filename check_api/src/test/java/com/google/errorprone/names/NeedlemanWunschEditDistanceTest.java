@@ -27,6 +27,57 @@ import org.junit.runners.JUnit4;
 public class NeedlemanWunschEditDistanceTest {
 
   @Test
+  public void longGapCostsTheSameInEitherDirection() {
+    String longer = "a".repeat(1_000_000);
+    // One gap opening and one continuation charge per deleted or inserted character.
+    assertThat(NeedlemanWunschEditDistance.getEditDistance(longer, "a", true, 1, 1, 1))
+        .isEqualTo(longer.length());
+    assertThat(NeedlemanWunschEditDistance.getEditDistance("a", longer, true, 1, 1, 1))
+        .isEqualTo(longer.length());
+  }
+
+  @Test
+  public void expensiveGapsDoNotBeatAnExactMatch() {
+    assertThat(NeedlemanWunschEditDistance.getEditDistance("a", "a", true, 1, Integer.MAX_VALUE, 0))
+        .isEqualTo(0);
+    assertThat(NeedlemanWunschEditDistance.getWorstCaseEditDistance(1, 1, 1, Integer.MAX_VALUE, 0))
+        .isEqualTo(1);
+  }
+
+  @Test
+  public void expensiveSubstitutionDoesNotBeatTwoGaps() {
+    assertThat(NeedlemanWunschEditDistance.getWorstCaseEditDistance(1, 2, Integer.MAX_VALUE, 1, 1))
+        .isEqualTo(5);
+    assertThat(
+            NeedlemanWunschEditDistance.getNormalizedEditDistance(
+                "a", "aa", true, Integer.MAX_VALUE, 1, 1))
+        .isEqualTo(0.4);
+  }
+
+  @Test
+  public void normalizedDistanceUsesBothUncappedCosts() {
+    // Two substitutions cost 2.4 billion, out of a possible 3.6 billion.
+    assertThat(
+            NeedlemanWunschEditDistance.getNormalizedEditDistance(
+                "aaa", "abb", true, 1_200_000_000, Integer.MAX_VALUE, 1))
+        .isEqualTo(2.0 / 3);
+  }
+
+  @Test
+  public void publicIntegerCostsSaturateAtTheBoundary() {
+    assertThat(NeedlemanWunschEditDistance.getEditDistance("", "a", true, 1, Integer.MAX_VALUE, 1))
+        .isEqualTo(Integer.MAX_VALUE);
+    assertThat(
+            NeedlemanWunschEditDistance.getWorstCaseEditDistance(
+                Integer.MAX_VALUE,
+                Integer.MAX_VALUE,
+                Integer.MAX_VALUE,
+                Integer.MAX_VALUE,
+                Integer.MAX_VALUE))
+        .isEqualTo(Integer.MAX_VALUE);
+  }
+
+  @Test
   public void oppositeGapsCanReplaceAnExpensiveSubstitution() {
     // Delete b and insert d for two gap openings and two characters.
     assertThat(NeedlemanWunschEditDistance.getEditDistance("abc", "adc", true, 9, 1, 1))
